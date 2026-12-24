@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: Gokox BiS Tracker
+## Notes: Shows BiS (ICC25H / RS25H / ToGC25) progress next to Inspect and Character windows. /gbis for options.
+## Author: Gokox
+## Version: 2.10
+## SavedVariables: GokoxBiSDB
+
+Data.lua
+Core.lua

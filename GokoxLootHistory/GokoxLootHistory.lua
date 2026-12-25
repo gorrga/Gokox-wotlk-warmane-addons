@@ -1,5 +1,5 @@
 --[[
-  Gokox Loot History 1.8  –  WoW 3.3.5a (WotLK / Warmane)
+  Gokox Loot History 1.9  –  WoW 3.3.5a (WotLK / Warmane)
   Records epic and legendary loot while in a party or raid.
   Uses GBT_BIS from GokoxBiSTracker when that addon is loaded.
   History is kept in SavedVariables and stays viewable after leaving the group.
@@ -7,7 +7,8 @@
 ]]
 
 local ADDON = "GokoxLootHistory"
-local VERSION = "1.8"
+local VERSION = "1.9"
+local FILTER_ALL = "ALL"
 local db
 local isActive = false
 local currentRaidId = nil
@@ -15,8 +16,10 @@ local lastBoss = nil
 local debugMode = false
 local playerClassCache = {}
 
-local mainFrame, lootList, toonDrop, raidDrop
-local selectedRaidId, selectedLootIdx, selectedToon, onlyNeeds
+local mainFrame, lootList, charDrop, raidDrop
+local selectedRaidId, selectedLootIdx
+local characterFilter -- "ALL" or a character name
+local statusFilter = "all" -- all | bisalt | bis
 local minimapBtn
 
 -- ============================================================
@@ -379,30 +382,94 @@ local function GetCurrentClass()
     return class
 end
 
+local function HasTalent(tab, talentName, group)
+    if not GetNumTalents or not GetTalentInfo then return false end
+    local n = GetNumTalents(tab, false, false) or 0
+    for i = 1, n do
+        local name, _, _, _, rank = GetTalentInfo(tab, i, false, false, group)
+        if name == talentName and (rank or 0) > 0 then
+            return true
+        end
+    end
+    return false
+end
+
 local function GetAutoSpec()
     local class = GetCurrentClass()
     local specs = TREE_SPECS[class]
     if not specs then return nil end
-    local maxPoints, best = 0, 1
-    for i = 1, 3 do
+    local group = 1
+    if GetActiveTalentGroup then
+        group = GetActiveTalentGroup(false, false) or 1
+    end
+    local best, bestPts, total = 1, -1, 0
+    local tabs = (GetNumTalentTabs and GetNumTalentTabs(false, false)) or 3
+    for t = 1, tabs do
         local pts = 0
         if GetTalentTabInfo then
-            -- Same call signature GokoxBiSTracker uses on 3.3.5a / Warmane.
-            local _, _, points = GetTalentTabInfo(i)
+            -- Same 3.3.5a signature GokoxBiSTracker uses on Warmane.
+            local _, _, points = GetTalentTabInfo(t, false, false, group)
             pts = tonumber(points) or 0
         end
-        if pts > maxPoints then
-            maxPoints = pts
-            best = i
+        total = total + pts
+        if pts > bestPts then
+            bestPts = pts
+            best = t
         end
     end
-    return specs[best]
+    if total == 0 then return nil end
+    local spec = specs[best]
+    if class == "DRUID" and best == 2 then
+        if HasTalent(2, "Protector of the Pack", group) or HasTalent(2, "Natural Reaction", group) then
+            spec = "Feral Tank"
+        else
+            spec = "Feral DPS"
+        end
+    end
+    return spec
+end
+
+local function SpecCycleList(class)
+    if class == "DRUID" then
+        return { "Balance", "Feral DPS", "Feral Tank", "Restoration" }
+    end
+    return TREE_SPECS[class] or {}
+end
+
+local function ClearManualSpec()
+    if not db or not db.options then return end
+    db.options.manualSpec = nil
+    db.options.manualClass = nil
 end
 
 local function GetDisplayClassSpec()
-    local class = (db and db.options and db.options.manualClass) or GetCurrentClass()
-    local spec  = (db and db.options and db.options.manualSpec) or GetAutoSpec() or "?"
+    local class = GetCurrentClass()
+    local spec
+    if db and db.options and db.options.manualSpec and (not db.options.manualClass or db.options.manualClass == class) then
+        spec = db.options.manualSpec
+    else
+        spec = GetAutoSpec() or "?"
+    end
     return class, spec
+end
+
+local specRetry = { pending = false, elapsed = 0, tries = 0 }
+
+local function ApplyAutoSpec(forceRefresh)
+    local spec = GetAutoSpec()
+    if spec and db and db.options then
+        db.options.lastAutoSpec = spec
+    end
+    if forceRefresh and mainFrame and mainFrame:IsShown() and RefreshUI then
+        RefreshUI()
+    end
+    return spec
+end
+
+local function StartSpecRetry()
+    specRetry.pending = true
+    specRetry.elapsed = 0
+    specRetry.tries = 0
 end
 
 -- ============================================================
@@ -472,6 +539,140 @@ local function CountRaids()
     if not db or not db.raids then return 0 end
     for _ in pairs(db.raids) do n = n + 1 end
     return n
+end
+
+local function GetSavedCharacters()
+    local names, seen = {}, {}
+    if not db or not db.raids then return names end
+    for _, r in pairs(db.raids) do
+        for _, e in ipairs(r.loot or {}) do
+            local w = e.winner or "Unknown"
+            if not seen[w] then
+                seen[w] = true
+                table.insert(names, w)
+            end
+        end
+    end
+    table.sort(names)
+    return names
+end
+
+local function CharacterHasLoot(name)
+    if not name or not db or not db.raids then return false end
+    for _, r in pairs(db.raids) do
+        for _, e in ipairs(r.loot or {}) do
+            if e.winner == name then return true end
+        end
+    end
+    return false
+end
+
+local function EnsureCharacterFilter()
+    if characterFilter then return end
+    if db and db.options and db.options.characterFilter then
+        characterFilter = db.options.characterFilter
+        return
+    end
+    -- Smart default: current character if they already have loot, otherwise all.
+    if CharacterHasLoot(PlayerName()) then
+        characterFilter = PlayerName()
+    else
+        characterFilter = FILTER_ALL
+    end
+end
+
+local function SetCharacterFilter(value)
+    characterFilter = value or FILTER_ALL
+    if db and db.options then
+        db.options.characterFilter = characterFilter
+    end
+end
+
+local function CharacterFilterLabel()
+    EnsureCharacterFilter()
+    if not characterFilter or characterFilter == FILTER_ALL then
+        return "All Characters"
+    end
+    if characterFilter == PlayerName() then
+        return "This Character (" .. PlayerName() .. ")"
+    end
+    return characterFilter
+end
+
+local function EntryMatchesCharacter(entry)
+    EnsureCharacterFilter()
+    if not characterFilter or characterFilter == FILTER_ALL then
+        return true
+    end
+    return entry and entry.winner == characterFilter
+end
+
+local function ClassStatusForItem(itemId, class, spec)
+    local st = SpecStatusForItem(itemId, class, spec)
+    if st then return st end
+    if not GBT_BIS or not itemId or not class then return nil end
+    local specs = GBT_BIS[class]
+    if not specs then return nil end
+    for otherSpec, list in pairs(specs) do
+        if otherSpec ~= spec then
+            for _, entry in ipairs(list) do
+                if entry.id == itemId then return "N" end
+                if entry.alt then
+                    for _, altId in ipairs(entry.alt) do
+                        if altId == itemId then return "N" end
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function EntryMatchesStatus(entry, class, spec)
+    if statusFilter == "all" then return true end
+    local st = SpecStatusForItem(entry.id, class, spec)
+    if statusFilter == "bis" then return st == "BiS" end
+    if statusFilter == "bisalt" then return st == "BiS" or st == "ALT" end
+    return true
+end
+
+local function RaidDropCount(raid)
+    local n = 0
+    if not raid or not raid.loot then return 0 end
+    for _, e in ipairs(raid.loot) do
+        if EntryMatchesCharacter(e) then n = n + 1 end
+    end
+    return n
+end
+
+function GokoxLootHistory_CountVisible()
+    if not db then return 0 end
+    EnsureCharacterFilter()
+    local class, spec = GetDisplayClassSpec()
+    local raid = selectedRaidId and db.raids[selectedRaidId]
+    local n = 0
+    local function consider(r)
+        for _, entry in ipairs(r.loot or {}) do
+            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) then
+                n = n + 1
+            end
+        end
+    end
+    if raid then
+        consider(raid)
+    else
+        for _, r in pairs(db.raids) do consider(r) end
+    end
+    return n
+end
+
+function GokoxLootHistory_SetCharacterFilter(value)
+    SetCharacterFilter(value)
+end
+
+function GokoxLootHistory_GetCharacterFilter()
+    EnsureCharacterFilter()
+    return characterFilter
 end
 
 -- ============================================================
@@ -699,9 +900,36 @@ end
 -- ============================================================
 -- UI helpers
 -- ============================================================
+local COL_TIME, COL_WINNER, COL_ICON, COL_ITEM = 8, 92, 214, 238
+local COL_STATUS, COL_BOSS = 620, 700
+local ROW_H = 24
+
+local function Hex(r, g, b)
+    return r, g, b
+end
+
+local function Paint(frame, r, g, b, a, br, bgc, bb, ba)
+    if not frame then return end
+    if frame.SetBackdrop then
+        frame:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8X8",
+            edgeFile = "Interface\\Buttons\\WHITE8X8",
+            edgeSize = 1,
+            insets = { left = 1, right = 1, top = 1, bottom = 1 },
+        })
+        frame:SetBackdropColor(r, g, b, a or 0.95)
+        frame:SetBackdropBorderColor(br or 0.22, bgc or 0.25, bb or 0.32, ba or 0.95)
+    else
+        local tex = frame.bgTex or frame:CreateTexture(nil, "BACKGROUND")
+        tex:SetAllPoints()
+        tex:SetTexture(r, g, b, a or 0.95)
+        frame.bgTex = tex
+    end
+end
+
 local function CreateRow(parent, height)
     local f = CreateFrame("Button", nil, parent)
-    f:SetHeight(height or 20)
+    f:SetHeight(height or ROW_H)
     f:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     return f
 end
@@ -713,28 +941,6 @@ local function ClearChildren(parent)
         c:Hide()
         c:SetParent(nil)
     end
-    local regions = { parent:GetRegions() }
-    for _, r in ipairs(regions) do
-        if r.glhOwned then
-            r:Hide()
-        end
-    end
-end
-
-local function GetAllToons()
-    local toons, seen = {}, {}
-    if not db or not db.raids then return toons end
-    for _, r in pairs(db.raids) do
-        for _, e in ipairs(r.loot or {}) do
-            local w = e.winner or "Unknown"
-            if not seen[w] then
-                seen[w] = true
-                table.insert(toons, w)
-            end
-        end
-    end
-    table.sort(toons)
-    return toons
 end
 
 local function SortedRaids()
@@ -749,15 +955,27 @@ end
 
 local function EnsureSelectedRaid()
     if selectedRaidId and db.raids[selectedRaidId] then
-        return
+        if RaidDropCount(db.raids[selectedRaidId]) > 0 or characterFilter == FILTER_ALL or not characterFilter then
+            return
+        end
     end
-    if currentRaidId and db.raids[currentRaidId] then
+    local function usable(id)
+        local r = id and db.raids[id]
+        return r and (RaidDropCount(r) > 0 or not characterFilter or characterFilter == FILTER_ALL)
+    end
+    if usable(currentRaidId) then
         selectedRaidId = currentRaidId
         return
     end
-    if db.currentRaidId and db.raids[db.currentRaidId] then
+    if usable(db.currentRaidId) then
         selectedRaidId = db.currentRaidId
         return
+    end
+    for _, r in ipairs(SortedRaids()) do
+        if RaidDropCount(r) > 0 or not characterFilter or characterFilter == FILTER_ALL then
+            selectedRaidId = r.id
+            return
+        end
     end
     selectedRaidId = LatestRaidId()
 end
@@ -792,18 +1010,8 @@ end
 
 local function MakePill(parent, text, r, g, b)
     local pill = CreateFrame("Frame", nil, parent)
-    pill:SetSize(36, 16)
-    local bg = pill:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetTexture(r, g, b, 0.28)
-    local edge = pill:CreateTexture(nil, "BORDER")
-    edge:SetPoint("TOPLEFT", 0, 0)
-    edge:SetPoint("BOTTOMRIGHT", 0, 0)
-    edge:SetTexture(r, g, b, 0.7)
-    local inner = pill:CreateTexture(nil, "ARTWORK")
-    inner:SetPoint("TOPLEFT", 1, -1)
-    inner:SetPoint("BOTTOMRIGHT", -1, 1)
-    inner:SetTexture(0.02, 0.03, 0.04, 0.85)
+    pill:SetSize(38, 16)
+    Paint(pill, 0.08, 0.09, 0.12, 0.95, r, g, b, 0.85)
     local fs = pill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     fs:SetPoint("CENTER", 0, 0)
     fs:SetText(text)
@@ -811,22 +1019,37 @@ local function MakePill(parent, text, r, g, b)
     return pill
 end
 
+local function GroupStatusLabel()
+    local raid = GetNumRaidMembers and GetNumRaidMembers() or 0
+    local party = GetNumPartyMembers and GetNumPartyMembers() or 0
+    if raid > 0 then return "IN RAID", 0.35, 0.78, 0.62 end
+    if party > 0 then return "IN PARTY", 0.35, 0.70, 0.78 end
+    return "SOLO · ARCHIVE", 0.62, 0.66, 0.74
+end
+
 -- ============================================================
 -- Refresh
 -- ============================================================
 function RefreshUI()
     if not mainFrame or not db then return end
+    EnsureCharacterFilter()
     EnsureSelectedRaid()
 
     local class, spec = GetDisplayClassSpec()
     if mainFrame.specText then
-        mainFrame.specText:SetText("|cffaaaaaa" .. (PlayerName() or "") .. " - " .. (spec or "?") .. "|r")
+        local specColor = ClassColorCode(class)
+        mainFrame.specText:SetText("|cffe8edf5" .. (PlayerName() or "") .. "|r  " .. specColor .. (spec or "?") .. "|r")
     end
-    if mainFrame.statusText then
-        if isActive then
-            mainFrame.statusText:SetText("|cff00ff00IN GROUP|r")
+    if mainFrame.statusPill and mainFrame.statusText then
+        local label, r, g, b = GroupStatusLabel()
+        mainFrame.statusText:SetText(label)
+        Paint(mainFrame.statusPill, 0.09, 0.11, 0.15, 0.95, r, g, b, 0.9)
+    end
+    if mainFrame.specBtn and mainFrame.specBtn.label then
+        if db.options.manualSpec then
+            mainFrame.specBtn.label:SetText("Spec*")
         else
-            mainFrame.statusText:SetText("|cffff3333NOT IN GROUP|r")
+            mainFrame.specBtn.label:SetText("Spec")
         end
     end
 
@@ -835,7 +1058,7 @@ function RefreshUI()
     local raid = selectedRaidId and db.raids[selectedRaidId]
     if raid and raid.loot then
         for _, entry in ipairs(raid.loot) do
-            if not selectedToon or entry.winner == selectedToon then
+            if EntryMatchesCharacter(entry) then
                 lootCount = lootCount + 1
                 local st = SpecStatusForItem(entry.id, class, spec)
                 if st == "BiS" then bisMatches = bisMatches + 1
@@ -844,7 +1067,11 @@ function RefreshUI()
         end
     else
         for _, r in pairs(db.raids) do
-            lootCount = lootCount + #(r.loot or {})
+            for _, entry in ipairs(r.loot or {}) do
+                if EntryMatchesCharacter(entry) then
+                    lootCount = lootCount + 1
+                end
+            end
         end
     end
 
@@ -853,14 +1080,23 @@ function RefreshUI()
     if mainFrame.statBis then mainFrame.statBis:SetText(tostring(bisMatches)) end
     if mainFrame.statAlt then mainFrame.statAlt:SetText(tostring(altMatches)) end
 
-    if toonDrop and toonDrop.label then
-        toonDrop.label:SetText(selectedToon or "All Toons")
+    if charDrop and charDrop.label then
+        charDrop.label:SetText(CharacterFilterLabel())
     end
     if raidDrop and raidDrop.label then
         if raid then
-            raidDrop.label:SetText("#" .. raid.id .. "  " .. (raid.zone or ""))
+            raidDrop.label:SetText((raid.date or "") .. "  " .. (raid.zone or "") .. "  (" .. RaidDropCount(raid) .. ")")
         else
             raidDrop.label:SetText("Select Raid")
+        end
+    end
+    if mainFrame.filterPills then
+        for key, pill in pairs(mainFrame.filterPills) do
+            if key == statusFilter then
+                Paint(pill, 0.10, 0.22, 0.20, 0.98, 0.28, 0.72, 0.58, 0.95)
+            else
+                Paint(pill, 0.09, 0.11, 0.15, 0.95, 0.22, 0.25, 0.32, 0.95)
+            end
         end
     end
 
@@ -869,118 +1105,112 @@ function RefreshUI()
     local shown = 0
     if raid and raid.loot then
         for i, entry in ipairs(raid.loot) do
-            if not selectedToon or entry.winner == selectedToon then
-                local who = GetWhoNeeds(entry.id)
-                local needsForSelected = false
-                for _, w in ipairs(who) do
-                    if onlyNeeds and class and spec and w.class == class and w.spec == spec then
-                        needsForSelected = true
-                    end
+            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) then
+                shown = shown + 1
+                local row = CreateRow(lootList.scrollChild, ROW_H)
+                row:SetPoint("TOPLEFT", 0, -y)
+                row:SetPoint("TOPRIGHT", 0, -y)
+                row.idx = i
+                row.entry = entry
+
+                local shade = row:CreateTexture(nil, "BACKGROUND")
+                shade:SetAllPoints()
+                if shown % 2 == 0 then
+                    shade:SetTexture(0.12, 0.13, 0.17, 0.45)
+                else
+                    shade:SetTexture(0.07, 0.08, 0.11, 0.28)
                 end
-                if not onlyNeeds or needsForSelected then
-                    shown = shown + 1
-                    local row = CreateRow(lootList.scrollChild, 22)
-                    row:SetPoint("TOPLEFT", 0, -y)
-                    row:SetPoint("TOPRIGHT", 0, -y)
-                    row.idx = i
-                    row.entry = entry
+                local hover = row:CreateTexture(nil, "HIGHLIGHT")
+                hover:SetAllPoints()
+                hover:SetTexture(0.22, 0.55, 0.48, 0.16)
 
-                    local shade = row:CreateTexture(nil, "BACKGROUND")
-                    shade:SetAllPoints()
-                    if shown % 2 == 0 then
-                        shade:SetTexture(1, 1, 1, 0.035)
-                    else
-                        shade:SetTexture(0, 0, 0, 0.12)
-                    end
-                    local hover = row:CreateTexture(nil, "HIGHLIGHT")
-                    hover:SetAllPoints()
-                    hover:SetTexture(0.2, 0.7, 0.35, 0.18)
+                local timeFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                timeFs:SetPoint("LEFT", COL_TIME, 0)
+                timeFs:SetWidth(78)
+                timeFs:SetJustifyH("LEFT")
+                timeFs:SetText("|cffc5cdd8" .. (entry.time or "") .. "|r")
 
-                    local timeFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                    timeFs:SetPoint("LEFT", 6, 0)
-                    timeFs:SetWidth(78)
-                    timeFs:SetJustifyH("LEFT")
-                    timeFs:SetText("|cffcccccc" .. (entry.time or "") .. "|r")
+                local winFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                winFs:SetPoint("LEFT", COL_WINNER, 0)
+                winFs:SetWidth(112)
+                winFs:SetJustifyH("LEFT")
+                winFs:SetText(ColoredName(entry.winner, entry.class))
 
-                    local winFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                    winFs:SetPoint("LEFT", 90, 0)
-                    winFs:SetWidth(110)
-                    winFs:SetJustifyH("LEFT")
-                    winFs:SetText(ColoredName(entry.winner, entry.class))
+                local icon = row:CreateTexture(nil, "ARTWORK")
+                icon:SetSize(18, 18)
+                icon:SetPoint("LEFT", COL_ICON, 0)
+                icon:SetTexture(ItemTexture(entry.id, entry.link))
+                local border = row:CreateTexture(nil, "OVERLAY")
+                border:SetPoint("TOPLEFT", icon, "TOPLEFT", -1, 1)
+                border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
+                border:SetTexture(0, 0, 0, 0.95)
+                icon:SetDrawLayer("OVERLAY")
 
-                    local icon = row:CreateTexture(nil, "ARTWORK")
-                    icon:SetSize(18, 18)
-                    icon:SetPoint("LEFT", 206, 0)
-                    icon:SetTexture(ItemTexture(entry.id, entry.link))
-                    local border = row:CreateTexture(nil, "OVERLAY")
-                    border:SetPoint("TOPLEFT", icon, "TOPLEFT", -1, 1)
-                    border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
-                    border:SetTexture(0, 0, 0, 0.9)
-                    icon:SetDrawLayer("OVERLAY")
+                local itemFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                itemFs:SetPoint("LEFT", COL_ITEM, 0)
+                itemFs:SetPoint("RIGHT", row, "RIGHT", -250, 0)
+                itemFs:SetJustifyH("LEFT")
+                itemFs:SetText(entry.link or ("item:" .. tostring(entry.id or "?")))
 
-                    local itemFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                    itemFs:SetPoint("LEFT", 230, 0)
-                    itemFs:SetPoint("RIGHT", row, "RIGHT", -250, 0)
-                    itemFs:SetJustifyH("LEFT")
-                    itemFs:SetText(entry.link or ("item:" .. tostring(entry.id or "?")))
-
-                    local st = SpecStatusForItem(entry.id, class, spec)
-                    if st == "BiS" then
-                        local pill = MakePill(row, "|cff00ff00BiS|r", 0.1, 0.8, 0.2)
-                        pill:SetPoint("RIGHT", row, "RIGHT", -196, 0)
-                    elseif st == "ALT" then
-                        local pill = MakePill(row, "|cff66bbffALT|r", 0.2, 0.5, 0.9)
-                        pill:SetPoint("RIGHT", row, "RIGHT", -196, 0)
-                    end
-
-                    local bossFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                    bossFs:SetPoint("RIGHT", -8, 0)
-                    bossFs:SetWidth(180)
-                    bossFs:SetJustifyH("LEFT")
-                    local boss = entry.boss or "Unknown"
-                    local zone = entry.zone or raid.zone or ""
-                    bossFs:SetText("|cffaaaaaa" .. boss .. " / " .. zone .. "|r")
-
-                    row:SetScript("OnClick", function(self, button)
-                        selectedLootIdx = self.idx
-                        if button == "RightButton" then
-                            AnnounceLoot(self.entry)
-                        elseif IsShiftKeyDown and IsShiftKeyDown() then
-                            InsertItemLink(self.entry and self.entry.link)
-                        end
-                    end)
-                    row:SetScript("OnEnter", function(self)
-                        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                        if self.entry and self.entry.link then
-                            GameTooltip:SetHyperlink(self.entry.link)
-                        elseif self.entry and self.entry.id then
-                            GameTooltip:SetHyperlink("item:" .. self.entry.id)
-                        end
-                        local status = SpecStatusForItem(self.entry and self.entry.id, class, spec)
-                        if status then
-                            GameTooltip:AddLine(" ")
-                            GameTooltip:AddLine("Gokox: " .. status .. " for " .. (spec or "?"), 0.4, 1, 0.4)
-                        elseif GBT_BIS then
-                            GameTooltip:AddLine(" ")
-                            GameTooltip:AddLine("Gokox: not BiS/ALT for " .. (spec or "?"), 0.7, 0.7, 0.7)
-                        end
-                        GameTooltip:AddLine("Shift-click: link in chat", 0.6, 0.6, 0.6)
-                        GameTooltip:AddLine("Right-click: announce to raid/party", 0.6, 0.6, 0.6)
-                        GameTooltip:Show()
-                    end)
-                    row:SetScript("OnLeave", function() GameTooltip:Hide() end)
-
-                    y = y + 22
+                local st = ClassStatusForItem(entry.id, class, spec)
+                if st == "BiS" then
+                    local pill = MakePill(row, "|cff7ddea8BiS|r", 0.28, 0.72, 0.52)
+                    pill:SetPoint("LEFT", row, "LEFT", COL_STATUS, 0)
+                elseif st == "ALT" then
+                    local pill = MakePill(row, "|cff8ec4eaALT|r", 0.32, 0.55, 0.78)
+                    pill:SetPoint("LEFT", row, "LEFT", COL_STATUS, 0)
+                elseif st == "N" then
+                    local pill = MakePill(row, "|cffe0c56eN|r", 0.72, 0.62, 0.28)
+                    pill:SetPoint("LEFT", row, "LEFT", COL_STATUS, 0)
                 end
+
+                local bossFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                bossFs:SetPoint("LEFT", COL_BOSS, 0)
+                bossFs:SetPoint("RIGHT", -10, 0)
+                bossFs:SetJustifyH("LEFT")
+                local boss = entry.boss or "Unknown"
+                local zone = entry.zone or raid.zone or ""
+                bossFs:SetText("|cff9aa3b2" .. boss .. " / " .. zone .. "|r")
+
+                row:SetScript("OnClick", function(self, button)
+                    selectedLootIdx = self.idx
+                    if button == "RightButton" then
+                        AnnounceLoot(self.entry)
+                    elseif IsShiftKeyDown and IsShiftKeyDown() then
+                        InsertItemLink(self.entry and self.entry.link)
+                    end
+                end)
+                row:SetScript("OnEnter", function(self)
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    if self.entry and self.entry.link then
+                        GameTooltip:SetHyperlink(self.entry.link)
+                    elseif self.entry and self.entry.id then
+                        GameTooltip:SetHyperlink("item:" .. self.entry.id)
+                    end
+                    local status = ClassStatusForItem(self.entry and self.entry.id, class, spec)
+                    if status then
+                        GameTooltip:AddLine(" ")
+                        GameTooltip:AddLine("Gokox: " .. status .. " for " .. (spec or "?"), 0.45, 0.86, 0.68)
+                    elseif GBT_BIS then
+                        GameTooltip:AddLine(" ")
+                        GameTooltip:AddLine("Gokox: not BiS/ALT for " .. (spec or "?"), 0.7, 0.7, 0.7)
+                    end
+                    GameTooltip:AddLine("Shift-click: link in chat", 0.6, 0.6, 0.6)
+                    GameTooltip:AddLine("Right-click: announce to raid/party", 0.6, 0.6, 0.6)
+                    GameTooltip:Show()
+                end)
+                row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+                y = y + ROW_H
             end
         end
     end
 
     if shown == 0 then
         local empty = lootList.scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        empty:SetPoint("TOPLEFT", 8, -8)
-        empty:SetText("|cff888888No loot entries for this selection. Choose a raid or wait for epic loot to be recorded.|r")
-        y = 28
+        empty:SetPoint("TOPLEFT", 10, -12)
+        empty:SetText("|cff8b93a3No loot matches this character / raid / status filter.|r")
+        y = 32
     end
 
     lootList.scrollChild:SetHeight(math.max(y, 1))
@@ -1005,28 +1235,26 @@ local function ShowPopup(anchor, items)
     HidePopup()
     local popup = CreateFrame("Frame", "GLH_Popup", UIParent)
     popup:SetFrameStrata("FULLSCREEN_DIALOG")
-    popup:SetWidth(anchor:GetWidth() or 160)
+    popup:SetWidth(math.max(anchor:GetWidth() or 180, 220))
     popup:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
-    local bg = popup:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetTexture(0.02, 0.05, 0.03, 0.95)
+    Paint(popup, 0.09, 0.11, 0.15, 0.98, 0.22, 0.25, 0.32, 1)
     local h = 4
     for _, item in ipairs(items) do
         local b = CreateFrame("Button", nil, popup)
-        b:SetHeight(18)
+        b:SetHeight(20)
         b:SetPoint("TOPLEFT", 2, -h)
         b:SetPoint("TOPRIGHT", -2, -h)
         local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        fs:SetPoint("LEFT", 6, 0)
+        fs:SetPoint("LEFT", 8, 0)
         fs:SetText(item.text)
         local hl = b:CreateTexture(nil, "HIGHLIGHT")
         hl:SetAllPoints()
-        hl:SetTexture(0.2, 0.7, 0.3, 0.25)
+        hl:SetTexture(0.22, 0.55, 0.48, 0.18)
         b:SetScript("OnClick", function()
             HidePopup()
             if item.func then item.func() end
         end)
-        h = h + 18
+        h = h + 20
     end
     popup:SetHeight(h + 4)
     popup:Show()
@@ -1035,34 +1263,55 @@ end
 
 local function MakeDropButton(parent, width, text)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(width, 22)
-    local bg = b:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetTexture(0.12, 0.38, 0.18, 0.95)
+    b:SetSize(width, 24)
+    Paint(b, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
     local label = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     label:SetPoint("LEFT", 8, 0)
+    label:SetPoint("RIGHT", -18, 0)
+    label:SetJustifyH("LEFT")
     label:SetText(text)
     b.label = label
     local arrow = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     arrow:SetPoint("RIGHT", -8, 0)
-    arrow:SetText("v")
+    arrow:SetText("|cff9aa3b2v|r")
+    b:SetScript("OnEnter", function(self)
+        Paint(self, 0.12, 0.14, 0.19, 0.98, 0.32, 0.55, 0.50, 0.95)
+    end)
+    b:SetScript("OnLeave", function(self)
+        Paint(self, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
+    end)
     return b
 end
 
-local function MakeGreenButton(parent, text, width)
+local function MakeSlateButton(parent, text, width)
     local b = CreateFrame("Button", nil, parent)
-    b:SetSize(width or 90, 22)
-    local bg = b:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetTexture(0.12, 0.38, 0.18, 0.95)
+    b:SetSize(width or 72, 22)
+    Paint(b, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
     local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     fs:SetPoint("CENTER", 0, 0)
     fs:SetText(text)
+    b.label = fs
     b:SetScript("OnEnter", function(self)
-        bg:SetTexture(0.18, 0.5, 0.24, 1)
+        Paint(self, 0.12, 0.14, 0.19, 0.98, 0.32, 0.55, 0.50, 0.95)
     end)
     b:SetScript("OnLeave", function(self)
-        bg:SetTexture(0.12, 0.38, 0.18, 0.95)
+        Paint(self, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
+    end)
+    return b
+end
+
+local function MakeFilterPill(parent, key, text, width)
+    local b = CreateFrame("Button", nil, parent)
+    b:SetSize(width or 72, 22)
+    Paint(b, 0.09, 0.11, 0.15, 0.95, 0.22, 0.25, 0.32, 0.95)
+    local fs = b:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    fs:SetPoint("CENTER", 0, 0)
+    fs:SetText(text)
+    b.label = fs
+    b.key = key
+    b:SetScript("OnClick", function()
+        statusFilter = key
+        RefreshUI()
     end)
     return b
 end
@@ -1075,11 +1324,12 @@ local function CreateMainFrame()
     if not db then InitDB() end
 
     mainFrame = CreateFrame("Frame", "GokoxLootHistoryFrame", UIParent)
-    mainFrame:SetSize(db.options.width or 980, db.options.height or 560)
+    mainFrame:SetSize(db.options.width or 980, db.options.height or 580)
     mainFrame:SetPoint("CENTER")
     mainFrame:SetMovable(true)
     mainFrame:SetResizable(true)
-    if mainFrame.SetMinResize then mainFrame:SetMinResize(760, 420) end
+    if mainFrame.SetMinResize then mainFrame:SetMinResize(820, 460) end
+    if mainFrame.SetClampedToScreen then mainFrame:SetClampedToScreen(true) end
     mainFrame:EnableMouse(true)
     mainFrame:RegisterForDrag("LeftButton")
     mainFrame:SetScript("OnDragStart", mainFrame.StartMoving)
@@ -1090,108 +1340,151 @@ local function CreateMainFrame()
     mainFrame:Hide()
     tinsert(UISpecialFrames, "GokoxLootHistoryFrame")
 
-    local bg = mainFrame:CreateTexture(nil, "BACKGROUND")
-    bg:SetAllPoints()
-    bg:SetTexture(0.01, 0.02, 0.03, 0.82)
+    Paint(mainFrame, 0.07, 0.08, 0.11, 0.88, 0.22, 0.25, 0.32, 1)
 
-    local border = CreateFrame("Frame", nil, mainFrame)
-    border:SetAllPoints()
-    if border.SetBackdrop then
-        border:SetBackdrop({
-            edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
-            edgeSize = 8,
-            insets = { left = 1, right = 1, top = 1, bottom = 1 },
-        })
-        border:SetBackdropBorderColor(0.15, 0.2, 0.18, 1)
-    end
+    -- Top band
+    local headerBand = CreateFrame("Frame", nil, mainFrame)
+    headerBand:SetPoint("TOPLEFT", 8, -8)
+    headerBand:SetPoint("TOPRIGHT", -8, -8)
+    headerBand:SetHeight(52)
+    Paint(headerBand, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.9)
 
-    local classLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    classLabel:SetPoint("TOPLEFT", 16, -12)
-    classLabel:SetText("|cffaaaaaaCLASS / SPEC|r")
+    local kicker = headerBand:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    kicker:SetPoint("TOPLEFT", 12, -8)
+    kicker:SetText("LOOT HISTORY  ·  CHARACTER / SPEC")
 
-    local specText = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    specText:SetPoint("TOPLEFT", 16, -26)
+    local specText = headerBand:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+    specText:SetPoint("TOPLEFT", 12, -24)
     mainFrame.specText = specText
 
-    local changeSpec = MakeGreenButton(mainFrame, "Change spec", 100)
-    changeSpec:SetPoint("TOPRIGHT", -36, -14)
-    changeSpec:SetScript("OnClick", function()
+    local statusPill = CreateFrame("Frame", nil, headerBand)
+    statusPill:SetSize(118, 18)
+    statusPill:SetPoint("LEFT", specText, "RIGHT", 12, 0)
+    Paint(statusPill, 0.09, 0.11, 0.15, 0.95, 0.35, 0.78, 0.62, 0.9)
+    local statusText = statusPill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    statusText:SetPoint("CENTER", 0, 0)
+    mainFrame.statusPill = statusPill
+    mainFrame.statusText = statusText
+
+    local close = MakeSlateButton(headerBand, "X", 22)
+    close:SetPoint("TOPRIGHT", -8, -8)
+    close:SetScript("OnClick", function() mainFrame:Hide() end)
+
+    local refreshBtn = MakeSlateButton(headerBand, "Refresh", 68)
+    refreshBtn:SetPoint("RIGHT", close, "LEFT", -6, 0)
+    refreshBtn:SetScript("OnClick", function()
+        CheckGroupState()
+        ApplyAutoSpec(false)
+        RefreshUI()
+    end)
+
+    local specBtn = MakeSlateButton(headerBand, "Spec", 56)
+    specBtn:SetPoint("RIGHT", refreshBtn, "LEFT", -6, 0)
+    specBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    specBtn:SetScript("OnClick", function(_, button)
+        if button == "RightButton" then
+            ClearManualSpec()
+            Print("Spec set to auto-detect.")
+            ApplyAutoSpec(true)
+            return
+        end
         local class = GetCurrentClass()
-        local specs = TREE_SPECS[class] or {}
+        local specs = SpecCycleList(class)
         if #specs == 0 then return end
         local current = db.options.manualSpec or GetAutoSpec()
         local nextIdx = 1
         for i, s in ipairs(specs) do
             if s == current then nextIdx = i % #specs + 1; break end
         end
+        -- After the last spec, wrap back to auto.
+        if current == specs[#specs] and db.options.manualSpec then
+            ClearManualSpec()
+            Print("Spec set to auto-detect.")
+            ApplyAutoSpec(true)
+            return
+        end
         db.options.manualSpec = specs[nextIdx]
         db.options.manualClass = class
-        Print("Spec set to " .. db.options.manualSpec)
+        Print("Spec override: " .. db.options.manualSpec .. "  (right-click Spec for auto)")
         RefreshUI()
     end)
+    specBtn:SetScript("OnEnter", function(self)
+        Paint(self, 0.12, 0.14, 0.19, 0.98, 0.32, 0.55, 0.50, 0.95)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:AddLine("Left-click: cycle spec override")
+        GameTooltip:AddLine("Right-click: auto-detect spec")
+        GameTooltip:Show()
+    end)
+    specBtn:SetScript("OnLeave", function(self)
+        Paint(self, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
+        GameTooltip:Hide()
+    end)
+    mainFrame.specBtn = specBtn
 
-    local close = CreateFrame("Button", nil, mainFrame)
-    close:SetSize(18, 18)
-    close:SetPoint("TOPRIGHT", -10, -14)
-    local closeBg = close:CreateTexture(nil, "BACKGROUND")
-    closeBg:SetAllPoints()
-    closeBg:SetTexture(0.55, 0.08, 0.08, 0.95)
-    local closeX = close:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    closeX:SetPoint("CENTER", 0, 0)
-    closeX:SetText("|cffff4444X|r")
-    close:SetScript("OnClick", function() mainFrame:Hide() end)
-
-    -- Stats row
-    local function MakeStat(x, caption)
+    -- Metric strip
+    local function MakeStat(index, caption)
         local box = CreateFrame("Frame", nil, mainFrame)
-        box:SetSize(110, 42)
-        box:SetPoint("TOPLEFT", x, -52)
-        local sbg = box:CreateTexture(nil, "BACKGROUND")
-        sbg:SetAllPoints()
-        sbg:SetTexture(0, 0, 0, 0.25)
+        box:SetSize(150, 46)
+        box:SetPoint("TOPLEFT", 8 + (index - 1) * 158, -68)
+        Paint(box, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
         local num = box:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
-        num:SetPoint("TOP", 0, -4)
+        num:SetPoint("TOP", 0, -6)
         num:SetText("0")
-        local cap = box:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        cap:SetPoint("BOTTOM", 0, 4)
-        cap:SetText("|cffaaaaaa" .. caption .. "|r")
+        local cap = box:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        cap:SetPoint("BOTTOM", 0, 6)
+        cap:SetText(caption)
         return num
     end
-    mainFrame.statRaids = MakeStat(16, "Raids")
-    mainFrame.statLoot = MakeStat(130, "Loot items")
-    mainFrame.statBis = MakeStat(244, "BiS matches")
-    mainFrame.statAlt = MakeStat(358, "ALT matches")
+    mainFrame.statRaids = MakeStat(1, "Raids")
+    mainFrame.statLoot = MakeStat(2, "Loot Items")
+    mainFrame.statBis = MakeStat(3, "BiS Matches")
+    mainFrame.statAlt = MakeStat(4, "ALT Matches")
 
-    local status = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    status:SetPoint("TOPLEFT", 490, -64)
-    mainFrame.statusText = status
+    -- Filter toolbar
+    local charLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    charLabel:SetPoint("TOPLEFT", 10, -124)
+    charLabel:SetText("CHARACTER")
 
-    toonDrop = MakeDropButton(mainFrame, 160, "All Toons")
-    toonDrop:SetPoint("TOPLEFT", 16, -104)
-    toonDrop:SetScript("OnClick", function(self)
+    charDrop = MakeDropButton(mainFrame, 220, "All Characters")
+    charDrop:SetPoint("TOPLEFT", 10, -138)
+    charDrop:SetScript("OnClick", function(self)
         local items = {
-            { text = "All Toons", func = function() selectedToon = nil; RefreshUI() end },
+            { text = "All Characters", func = function() SetCharacterFilter(FILTER_ALL); selectedRaidId = nil; RefreshUI() end },
+            { text = "This Character (" .. PlayerName() .. ")", func = function() SetCharacterFilter(PlayerName()); selectedRaidId = nil; RefreshUI() end },
         }
-        for _, t in ipairs(GetAllToons()) do
-            table.insert(items, { text = t, func = function() selectedToon = t; RefreshUI() end })
+        for _, name in ipairs(GetSavedCharacters()) do
+            if name ~= PlayerName() then
+                local captured = name
+                table.insert(items, {
+                    text = captured,
+                    func = function() SetCharacterFilter(captured); selectedRaidId = nil; RefreshUI() end,
+                })
+            end
         end
         ShowPopup(self, items)
     end)
 
-    raidDrop = MakeDropButton(mainFrame, 260, "Select Raid")
-    raidDrop:SetPoint("LEFT", toonDrop, "RIGHT", 10, 0)
+    local raidLabel = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    raidLabel:SetPoint("LEFT", charLabel, "RIGHT", 150, 0)
+    raidLabel:SetText("RAID")
+
+    raidDrop = MakeDropButton(mainFrame, 320, "Select Raid")
+    raidDrop:SetPoint("LEFT", charDrop, "RIGHT", 8, 0)
     raidDrop:SetScript("OnClick", function(self)
         local items = {}
         for _, r in ipairs(SortedRaids()) do
             local raid = r
-            table.insert(items, {
-                text = "#" .. raid.id .. "  " .. (raid.date or "") .. "  " .. (raid.zone or ""),
-                func = function()
-                    selectedRaidId = raid.id
-                    selectedLootIdx = nil
-                    RefreshUI()
-                end,
-            })
+            local drops = RaidDropCount(raid)
+            if drops > 0 or not characterFilter or characterFilter == FILTER_ALL then
+                table.insert(items, {
+                    text = (raid.date or "") .. "  " .. (raid.zone or "") .. "  (" .. drops .. ")",
+                    func = function()
+                        selectedRaidId = raid.id
+                        selectedLootIdx = nil
+                        RefreshUI()
+                    end,
+                })
+            end
         end
         if #items == 0 then
             table.insert(items, { text = "No raids saved", func = function() end })
@@ -1199,73 +1492,19 @@ local function CreateMainFrame()
         ShowPopup(self, items)
     end)
 
-    -- Column headers
-    local header = CreateFrame("Frame", nil, mainFrame)
-    header:SetPoint("TOPLEFT", 14, -134)
-    header:SetPoint("TOPRIGHT", -28, -134)
-    header:SetHeight(18)
-    local function HeaderText(x, text, width)
-        local fs = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        fs:SetPoint("LEFT", x, 0)
-        if width then fs:SetWidth(width) end
-        fs:SetJustifyH("LEFT")
-        fs:SetText("|cffffcc00" .. text .. "|r")
-        return fs
-    end
-    HeaderText(6, "Time", 78)
-    HeaderText(90, "Winner", 110)
-    HeaderText(230, "Item")
-    HeaderText(620, "Status", 70)
-    HeaderText(700, "Boss / Zone", 180)
+    mainFrame.filterPills = {}
+    local pillAll = MakeFilterPill(mainFrame, "all", "All", 52)
+    pillAll:SetPoint("LEFT", raidDrop, "RIGHT", 10, 0)
+    local pillBisAlt = MakeFilterPill(mainFrame, "bisalt", "BiS / ALT", 78)
+    pillBisAlt:SetPoint("LEFT", pillAll, "RIGHT", 6, 0)
+    local pillBis = MakeFilterPill(mainFrame, "bis", "BiS Only", 70)
+    pillBis:SetPoint("LEFT", pillBisAlt, "RIGHT", 6, 0)
+    mainFrame.filterPills.all = pillAll
+    mainFrame.filterPills.bisalt = pillBisAlt
+    mainFrame.filterPills.bis = pillBis
 
-    local headerLine = header:CreateTexture(nil, "ARTWORK")
-    headerLine:SetPoint("BOTTOMLEFT", 0, 0)
-    headerLine:SetPoint("BOTTOMRIGHT", 0, 0)
-    headerLine:SetHeight(1)
-    headerLine:SetTexture(1, 1, 1, 0.08)
-
-    lootList = CreateFrame("ScrollFrame", "GLH_LootList", mainFrame, "UIPanelScrollFrameTemplate")
-    lootList:SetPoint("TOPLEFT", 14, -154)
-    lootList:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -28, 50)
-    local lootBG = lootList:CreateTexture(nil, "BACKGROUND")
-    lootBG:SetAllPoints()
-    lootBG:SetTexture(0.02, 0.03, 0.04, 0.35)
-    lootList.scrollChild = CreateFrame("Frame", nil, lootList)
-    lootList.scrollChild:SetSize(900, 1)
-    lootList:SetScrollChild(lootList.scrollChild)
-
-    -- faint column dividers
-    local function Divider(parent, x)
-        local d = parent:CreateTexture(nil, "ARTWORK")
-        d:SetPoint("TOPLEFT", x, 0)
-        d:SetPoint("BOTTOMLEFT", x, 0)
-        d:SetWidth(1)
-        d:SetTexture(1, 1, 1, 0.06)
-        d.glhOwned = true
-    end
-    Divider(lootList, 86)
-    Divider(lootList, 202)
-    Divider(lootList, 610)
-    Divider(lootList, 690)
-
-    local refreshBtn = MakeGreenButton(mainFrame, "Refresh", 90)
-    refreshBtn:SetPoint("BOTTOMLEFT", 16, 16)
-    refreshBtn:SetScript("OnClick", function()
-        CheckGroupState()
-        RefreshUI()
-    end)
-
-    local needsBtn = MakeGreenButton(mainFrame, "Needs", 90)
-    needsBtn:SetPoint("LEFT", refreshBtn, "RIGHT", 8, 0)
-    needsBtn:SetScript("OnClick", function()
-        onlyNeeds = not onlyNeeds
-        local _, spec = GetDisplayClassSpec()
-        Print(onlyNeeds and ("Showing only items for " .. (spec or "your spec")) or "Showing all epic loot")
-        RefreshUI()
-    end)
-
-    local clearBtn = MakeGreenButton(mainFrame, "Clear", 90)
-    clearBtn:SetPoint("LEFT", needsBtn, "RIGHT", 8, 0)
+    local clearBtn = MakeSlateButton(mainFrame, "Shift-Click Clear", 118)
+    clearBtn:SetPoint("LEFT", pillBis, "RIGHT", 8, 0)
     clearBtn:SetScript("OnClick", function()
         if not (IsShiftKeyDown and IsShiftKeyDown()) then
             Print("Shift-click Clear to delete the selected raid.")
@@ -1285,11 +1524,59 @@ local function CreateMainFrame()
         RefreshUI()
     end)
     clearBtn:SetScript("OnEnter", function(self)
+        Paint(self, 0.12, 0.14, 0.19, 0.98, 0.32, 0.55, 0.50, 0.95)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:AddLine("Shift-click to clear the selected raid")
         GameTooltip:Show()
     end)
-    clearBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    clearBtn:SetScript("OnLeave", function(self)
+        Paint(self, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
+        GameTooltip:Hide()
+    end)
+
+    -- Column headers
+    local header = CreateFrame("Frame", nil, mainFrame)
+    header:SetPoint("TOPLEFT", 10, -170)
+    header:SetPoint("TOPRIGHT", -28, -170)
+    header:SetHeight(20)
+    Paint(header, 0.11, 0.12, 0.16, 0.96, 0.22, 0.25, 0.32, 0.7)
+    local function HeaderText(x, text, width)
+        local fs = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        fs:SetPoint("LEFT", x, 0)
+        if width then fs:SetWidth(width) end
+        fs:SetJustifyH("LEFT")
+        fs:SetText("|cffe0b45a" .. text .. "|r")
+        return fs
+    end
+    HeaderText(COL_TIME, "Time", 78)
+    HeaderText(COL_WINNER, "Winner", 112)
+    HeaderText(COL_ITEM, "Item")
+    HeaderText(COL_STATUS, "Status", 70)
+    HeaderText(COL_BOSS, "Boss / Zone", 180)
+
+    lootList = CreateFrame("ScrollFrame", "GLH_LootList", mainFrame, "UIPanelScrollFrameTemplate")
+    lootList:SetPoint("TOPLEFT", 10, -192)
+    lootList:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -28, 36)
+    Paint(lootList, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
+    lootList.scrollChild = CreateFrame("Frame", nil, lootList)
+    lootList.scrollChild:SetSize(900, 1)
+    lootList:SetScrollChild(lootList.scrollChild)
+
+    local function Divider(parent, x)
+        local d = parent:CreateTexture(nil, "ARTWORK")
+        d:SetPoint("TOPLEFT", x, 0)
+        d:SetPoint("BOTTOMLEFT", x, 0)
+        d:SetWidth(1)
+        d:SetTexture(1, 1, 1, 0.06)
+    end
+    Divider(lootList, 86)
+    Divider(lootList, 208)
+    Divider(lootList, 612)
+    Divider(lootList, 692)
+
+    local footer = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    footer:SetPoint("BOTTOMLEFT", 12, 12)
+    footer:SetText("Shift-Click: Link   ·   Right-Click: Post   ·   /glh test")
 
     local grip = CreateFrame("Button", nil, mainFrame)
     grip:SetSize(16, 16)
@@ -1309,6 +1596,8 @@ local function CreateMainFrame()
 
     mainFrame:SetScript("OnShow", function()
         HidePopup()
+        ApplyAutoSpec(false)
+        EnsureCharacterFilter()
         EnsureSelectedRaid()
         RefreshUI()
     end)
@@ -1342,7 +1631,8 @@ local function CreateMinimapButton()
         GameTooltip:SetOwner(self, "ANCHOR_LEFT")
         GameTooltip:AddLine("Gokox Loot History " .. VERSION)
         GameTooltip:AddLine("Left-click to open", 0.8, 0.8, 0.8)
-        GameTooltip:AddLine(isActive and "|cff00ff00Tracking active|r" or "|cffff6666Not in group|r", 1, 1, 1)
+        local label = GroupStatusLabel()
+        GameTooltip:AddLine(label, 0.7, 0.85, 0.78)
         GameTooltip:Show()
     end)
     minimapBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -1400,6 +1690,9 @@ eventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
 eventFrame:RegisterEvent("RAID_ROSTER_UPDATE")
 eventFrame:RegisterEvent("CHAT_MSG_LOOT")
 eventFrame:RegisterEvent("PLAYER_LOGOUT")
+eventFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
+eventFrame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
+eventFrame:RegisterEvent("CHARACTER_POINTS_CHANGED")
 
 eventFrame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then
@@ -1409,15 +1702,36 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "PLAYER_ENTERING_WORLD" then
         if not db then InitDB() end
         CheckGroupState()
+        ApplyAutoSpec(true)
+        StartSpecRetry()
     elseif event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE" then
         CheckGroupState()
         RefreshClassCache()
     elseif event == "CHAT_MSG_LOOT" then
         OnChatLoot(arg1)
+    elseif event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED" then
+        ApplyAutoSpec(true)
+    elseif event == "ACTIVE_TALENT_GROUP_CHANGED" then
+        -- Dual-spec swap returns to automatic detection.
+        ClearManualSpec()
+        ApplyAutoSpec(true)
+        StartSpecRetry()
     elseif event == "PLAYER_LOGOUT" then
         if db then
             db.currentRaidId = currentRaidId or db.currentRaidId
         end
+    end
+end)
+
+eventFrame:SetScript("OnUpdate", function(self, elapsed)
+    if not specRetry.pending then return end
+    specRetry.elapsed = specRetry.elapsed + (elapsed or 0)
+    if specRetry.elapsed < 1 then return end
+    specRetry.elapsed = 0
+    specRetry.tries = specRetry.tries + 1
+    local spec = ApplyAutoSpec(true)
+    if spec or specRetry.tries >= 4 then
+        specRetry.pending = false
     end
 end)
 

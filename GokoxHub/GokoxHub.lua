@@ -8,11 +8,23 @@ GokoxHub = GokoxHub or {}
 local Hub = GokoxHub
 
 local ADDON_NAME = "GokoxHub"
-local VERSION = "1.0"
+local VERSION = "1.1"
 local DEFAULT_ANGLE = 210
 local MINIMAP_RADIUS = 80
 local DRAG_THRESHOLD = 4
 local HUB_ICON = "Interface\\AddOns\\GokoxHub\\GokoxHub.tga"
+local BTN_SIZE = 44
+local ICON_SIZE = 36
+local BORDER_SIZE = 74
+local DEFAULT_MENU_W = 268
+local DEFAULT_MENU_H = 276
+local MIN_MENU_W = 220
+local MIN_MENU_H = 230
+local MAX_MENU_W = 480
+local MAX_MENU_H = 560
+local HEADER_H = 28
+local FOOTER_H = 28
+local MENU_PAD = 8
 
 local COLORS = {
     bg     = { 0.04, 0.05, 0.08, 0.96 },
@@ -103,6 +115,12 @@ local function Print(msg)
     end
 end
 
+local function Clamp(v, lo, hi)
+    if v < lo then return lo end
+    if v > hi then return hi end
+    return v
+end
+
 local function Paint(frame, bg, border)
     if not frame or not frame.SetBackdrop then return end
     frame:SetBackdrop({
@@ -128,6 +146,22 @@ function Hub.InitDB()
     if db.angle == nil then db.angle = DEFAULT_ANGLE end
     if db.hideOthers == nil then db.hideOthers = false end
     if db.showMinimap == nil then db.showMinimap = true end
+    if db.menuWidth ~= nil then
+        db.menuWidth = Clamp(tonumber(db.menuWidth) or DEFAULT_MENU_W, MIN_MENU_W, MAX_MENU_W)
+    end
+    if db.menuHeight ~= nil then
+        db.menuHeight = Clamp(tonumber(db.menuHeight) or DEFAULT_MENU_H, MIN_MENU_H, MAX_MENU_H)
+    end
+    if type(db.menuPos) == "table" then
+        if not db.menuPos.point or not db.menuPos.relPoint then
+            db.menuPos = nil
+        else
+            db.menuPos.x = tonumber(db.menuPos.x) or 0
+            db.menuPos.y = tonumber(db.menuPos.y) or 0
+        end
+    else
+        db.menuPos = nil
+    end
     return db
 end
 
@@ -310,9 +344,6 @@ local function UpdateMinimapDrag()
             return
         end
         dragMoved = true
-        if menu and menu:IsShown() then
-            menu:Hide()
-        end
     end
     local angle = math.deg(math.atan2(py - my, px - mx))
     Hub.InitDB()
@@ -327,6 +358,9 @@ function Hub.ApplyMinimapButton()
     Hub.InitDB()
     if not minimapBtn then return end
     if GokoxHubDB.showMinimap then
+        minimapBtn:SetFrameStrata("HIGH")
+        minimapBtn:SetFrameLevel(20)
+        minimapBtn:SetAlpha(1)
         minimapBtn:Show()
         PlaceMinimapButton()
     else
@@ -348,34 +382,44 @@ function Hub.ResetPosition()
     Hub.InitDB()
     GokoxHubDB.angle = DEFAULT_ANGLE
     GokoxHubDB.showMinimap = true
+    GokoxHubDB.menuPos = nil
+    GokoxHubDB.menuWidth = nil
+    GokoxHubDB.menuHeight = nil
     Hub.ApplyMinimapButton()
-    if menu and menu:IsShown() and menu.Place then
-        menu:Place()
+    if menu then
+        menu:SetSize(DEFAULT_MENU_W, DEFAULT_MENU_H)
+        if menu.Layout then
+            menu:Layout()
+        end
+        if menu.Place then
+            menu:Place()
+        end
     end
-    Print("GokoxHub: Minimap position reset.")
+    Print("GokoxHub: Minimap and window reset.")
 end
 
 local function CreateMinimapButton()
     if minimapBtn then return minimapBtn end
 
-    minimapBtn = CreateFrame("Button", "GokoxHubMinimapButton", Minimap)
-    minimapBtn:SetSize(32, 32)
-    minimapBtn:SetFrameStrata("MEDIUM")
-    minimapBtn:SetFrameLevel(8)
+    -- Parent to UIParent so Minimap hover/fade logic cannot hide or dim the button.
+    minimapBtn = CreateFrame("Button", "GokoxHubMinimapButton", UIParent)
+    minimapBtn:SetSize(BTN_SIZE, BTN_SIZE)
+    minimapBtn:SetFrameStrata("HIGH")
+    minimapBtn:SetFrameLevel(20)
     minimapBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     minimapBtn:EnableMouse(true)
 
     local icon = minimapBtn:CreateTexture(nil, "BACKGROUND")
     icon:SetTexture(HUB_ICON)
-    icon:SetSize(20, 20)
-    icon:SetPoint("CENTER", 0, 1)
+    icon:SetSize(ICON_SIZE, ICON_SIZE)
+    icon:SetPoint("CENTER", 0, 0)
     icon:SetTexCoord(0, 1, 0, 1)
     minimapBtn.icon = icon
 
     local border = minimapBtn:CreateTexture(nil, "OVERLAY")
     border:SetTexture("Interface\\Minimap\\MiniMap-TrackingBorder")
-    border:SetSize(54, 54)
-    border:SetPoint("TOPLEFT", 0, 0)
+    border:SetSize(BORDER_SIZE, BORDER_SIZE)
+    border:SetPoint("TOPLEFT", minimapBtn, "TOPLEFT", 0, 0)
     minimapBtn.border = border
 
     minimapBtn:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight")
@@ -448,9 +492,88 @@ local function RefreshRow(row, entry)
     Paint(row, COLORS.row, COLORS.border)
 end
 
+local function SaveMenuPos()
+    if not menu then return end
+    Hub.InitDB()
+    local point, _, relPoint, x, y = menu:GetPoint(1)
+    if point and relPoint then
+        GokoxHubDB.menuPos = {
+            point = point,
+            relPoint = relPoint,
+            x = x or 0,
+            y = y or 0,
+        }
+    end
+end
+
+local function SaveMenuSize()
+    if not menu then return end
+    Hub.InitDB()
+    GokoxHubDB.menuWidth = Clamp(menu:GetWidth() or DEFAULT_MENU_W, MIN_MENU_W, MAX_MENU_W)
+    GokoxHubDB.menuHeight = Clamp(menu:GetHeight() or DEFAULT_MENU_H, MIN_MENU_H, MAX_MENU_H)
+end
+
+local function LayoutMenu()
+    if not menu then return end
+    local width = menu:GetWidth() or DEFAULT_MENU_W
+    local height = menu:GetHeight() or DEFAULT_MENU_H
+    width = Clamp(width, MIN_MENU_W, MAX_MENU_W)
+    height = Clamp(height, MIN_MENU_H, MAX_MENU_H)
+
+    menu.header:ClearAllPoints()
+    menu.header:SetPoint("TOPLEFT", 1, -1)
+    menu.header:SetPoint("TOPRIGHT", -1, -1)
+    menu.header:SetHeight(HEADER_H)
+
+    menu.footer:ClearAllPoints()
+    menu.footer:SetPoint("BOTTOMLEFT", MENU_PAD, 8)
+    menu.footer:SetPoint("BOTTOMRIGHT", -MENU_PAD, 8)
+    menu.footer:SetHeight(20)
+
+    local n = #Hub.ADDONS
+    local top = HEADER_H + 6
+    local bottom = FOOTER_H + 6
+    local avail = height - top - bottom
+    local gap = 3
+    local rowH = 26
+    if n > 0 then
+        local packed = n * rowH + (n - 1) * gap
+        if avail > packed then
+            gap = (avail - n * rowH) / math.max(n - 1, 1)
+        else
+            rowH = math.max(20, math.floor((avail - (n - 1) * gap) / n))
+        end
+    end
+
+    for i = 1, n do
+        local row = menu.rows[i]
+        local y = -(top + (i - 1) * (rowH + gap))
+        row:ClearAllPoints()
+        row:SetHeight(rowH)
+        row:SetPoint("TOPLEFT", MENU_PAD, y)
+        row:SetPoint("TOPRIGHT", -MENU_PAD, y)
+        if row.name and row.slash then
+            row.name:ClearAllPoints()
+            row.name:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
+            row.name:SetPoint("RIGHT", row.slash, "LEFT", -6, 0)
+        end
+    end
+
+    if menu.grip then
+        menu.grip:ClearAllPoints()
+        menu.grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    end
+end
+
 local function PlaceMenu()
     if not menu then return end
+    Hub.InitDB()
     menu:ClearAllPoints()
+    local pos = GokoxHubDB.menuPos
+    if pos and pos.point and pos.relPoint then
+        menu:SetPoint(pos.point, UIParent, pos.relPoint, pos.x or 0, pos.y or 0)
+        return
+    end
     local anchor = minimapBtn
     if anchor and anchor.IsShown and anchor:IsShown() and anchor.GetCenter and Minimap and Minimap.GetCenter then
         local bx = anchor:GetCenter()
@@ -470,26 +593,36 @@ end
 local function CreateMenu()
     if menu then return menu end
 
-    local rowH = 26
-    local headerH = 28
-    local footerH = 28
-    local pad = 8
-    local width = 268
-    local height = headerH + pad + (#Hub.ADDONS * (rowH + 3)) + footerH + pad
+    Hub.InitDB()
+    local width = GokoxHubDB.menuWidth or DEFAULT_MENU_W
+    local height = GokoxHubDB.menuHeight or DEFAULT_MENU_H
 
     menu = CreateFrame("Frame", "GokoxHubMenu", UIParent)
     menu:SetSize(width, height)
     menu:SetFrameStrata("DIALOG")
     menu:SetToplevel(true)
     menu:EnableMouse(true)
+    menu:SetMovable(true)
+    menu:SetResizable(true)
+    menu:SetMinResize(MIN_MENU_W, MIN_MENU_H)
+    menu:SetMaxResize(MAX_MENU_W, MAX_MENU_H)
     menu:SetClampedToScreen(true)
     menu:Hide()
     Paint(menu, COLORS.bg, COLORS.border)
 
-    local header = CreateFrame("Frame", nil, menu)
+    local header = CreateFrame("Frame", "GokoxHubMenuHeader", menu)
     header:SetPoint("TOPLEFT", 1, -1)
     header:SetPoint("TOPRIGHT", -1, -1)
-    header:SetHeight(headerH)
+    header:SetHeight(HEADER_H)
+    header:EnableMouse(true)
+    header:RegisterForDrag("LeftButton")
+    header:SetScript("OnDragStart", function()
+        menu:StartMoving()
+    end)
+    header:SetScript("OnDragStop", function()
+        menu:StopMovingOrSizing()
+        SaveMenuPos()
+    end)
     Paint(header, COLORS.header, nil)
     menu.header = header
 
@@ -533,9 +666,7 @@ local function CreateMenu()
     menu.rows = {}
     for i, entry in ipairs(Hub.ADDONS) do
         local row = CreateFrame("Button", "GokoxHubMenuRow" .. i, menu)
-        row:SetHeight(rowH)
-        row:SetPoint("TOPLEFT", pad, -(headerH + 6 + (i - 1) * (rowH + 3)))
-        row:SetPoint("TOPRIGHT", -pad, -(headerH + 6 + (i - 1) * (rowH + 3)))
+        row:SetHeight(26)
         row:RegisterForClicks("LeftButtonUp")
         Paint(row, COLORS.row, COLORS.border)
 
@@ -550,15 +681,16 @@ local function CreateMenu()
         dot:SetPoint("LEFT", icon, "RIGHT", 6, 0)
         row.dot = dot
 
-        local name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        name:SetPoint("LEFT", dot, "RIGHT", 6, 0)
-        name:SetJustifyH("LEFT")
-        row.name = name
-
         local slash = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         slash:SetPoint("RIGHT", -8, 0)
         slash:SetJustifyH("RIGHT")
         row.slash = slash
+
+        local name = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        name:SetPoint("LEFT", dot, "RIGHT", 6, 0)
+        name:SetPoint("RIGHT", slash, "LEFT", -6, 0)
+        name:SetJustifyH("LEFT")
+        row.name = name
 
         row:SetScript("OnEnter", function(self)
             Paint(self, COLORS.hover, COLORS.border)
@@ -591,8 +723,8 @@ local function CreateMenu()
 
     local footer = CreateFrame("Button", "GokoxHubHideOthersToggle", menu)
     footer:SetHeight(20)
-    footer:SetPoint("BOTTOMLEFT", pad, 6)
-    footer:SetPoint("BOTTOMRIGHT", -pad, 6)
+    footer:SetPoint("BOTTOMLEFT", MENU_PAD, 8)
+    footer:SetPoint("BOTTOMRIGHT", -MENU_PAD, 8)
     footer:RegisterForClicks("LeftButtonUp")
 
     local box = footer:CreateTexture(nil, "ARTWORK")
@@ -623,6 +755,34 @@ local function CreateMenu()
     end)
     menu.footer = footer
 
+    local grip = CreateFrame("Button", "GokoxHubMenuResizeGrip", menu)
+    grip:SetSize(16, 16)
+    grip:SetPoint("BOTTOMRIGHT", -2, 2)
+    grip:SetFrameLevel((menu:GetFrameLevel() or 1) + 5)
+    grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
+    grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
+    grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
+    grip:SetScript("OnMouseDown", function()
+        menu:StartSizing("BOTTOMRIGHT")
+    end)
+    grip:SetScript("OnMouseUp", function()
+        menu:StopMovingOrSizing()
+        SaveMenuSize()
+        LayoutMenu()
+    end)
+    menu.grip = grip
+
+    menu:SetScript("OnSizeChanged", function()
+        LayoutMenu()
+        if menu:IsShown() then
+            SaveMenuSize()
+        end
+    end)
+
+    function menu:Layout()
+        LayoutMenu()
+    end
+
     function menu:Refresh()
         Hub.InitDB()
         for i, entry in ipairs(Hub.ADDONS) do
@@ -641,6 +801,8 @@ local function CreateMenu()
     function menu:Place()
         PlaceMenu()
     end
+
+    LayoutMenu()
 
     if UISpecialFrames then
         local found = false
@@ -700,7 +862,7 @@ local function HandleSlash(msg)
         Print("GokoxHub commands:")
         Print("  /ghub          - toggle addon folder")
         Print("  /ghub minimap  - show or hide the minimap button")
-        Print("  /ghub reset    - reset minimap position")
+        Print("  /ghub reset    - reset minimap icon and window")
     else
         Hub.ToggleMenu()
     end
@@ -733,6 +895,9 @@ loader:SetScript("OnEvent", function(self, event, arg1)
         Hub.InitDB()
         if not minimapBtn then
             CreateMinimapButton()
+        end
+        if not menu then
+            CreateMenu()
         end
         Hub.ApplyMinimapButton()
         Hub.ApplyHideOthers()

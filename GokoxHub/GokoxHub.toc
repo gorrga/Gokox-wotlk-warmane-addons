@@ -2,7 +2,7 @@
 ## Title: |cff00ccffGokox|r Hub
 ## Notes: One minimap folder for Gokox addons. /ghub
 ## Author: Gokox
-## Version: 1.0
+## Version: 1.1
 ## SavedVariables: GokoxHubDB
 
 GokoxHub.lua

@@ -8,6 +8,7 @@ local D = GBG.D
 
 GBG.RegisterBoss({
     id = "marrowgar",
+    icon = "Interface\\Icons\\INV_Misc_Bone_HumanSkull_01",
     name = "Lord Marrowgar",
     short = "Marrowgar",
     raid = "ICC",
@@ -33,6 +34,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Bone Slice",
+            spellId = 69055,
+            icon = "Interface\\Icons\\Ability_Warrior_Cleave",
+            phase = "DPS Phase",
             tag = "STACK",
             roles = { "Tank", "Melee" },
             dmg = D("200% weapon, split 2 tanks", "200% weapon, split 2 tanks", "300% weapon, split 3", "300% weapon, split 3"),
@@ -43,6 +47,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Coldflame",
+            spellId = 69146,
+            icon = "Interface\\Icons\\Spell_Fire_BlueHellfire",
+            phase = "DPS Phase",
             tag = "AVOID",
             dmg = D("6,000 Frost/sec, 3s", "9,000 Frost/sec, 8s", "8,000 Frost/sec, 3s", "11,000 Frost/sec, 8s"),
             debuff = "Ground line. [HC] lasts 8 seconds.",
@@ -52,6 +59,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Bone Spike Graveyard",
+            spellId = 69057,
+            icon = "Interface\\Icons\\INV_Misc_Bone_HumanSkull_01",
+            phase = "DPS Phase",
             tag = "SOAK",
             dmg = D("9,000 + 10% HP/sec; 1 spike", "9,000 + 10% HP/sec; 1 spike", "9,000 + 10% HP/sec; 3 spikes", "9,000 + 10% HP/sec; 3 spikes"),
             debuff = "Impaled until the spike dies. [HC] spikes also during Bone Storm.",
@@ -61,6 +71,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Bone Storm",
+            spellId = 69076,
+            icon = "Interface\\Icons\\Ability_Gouge",
+            phase = "Bone Storm",
             tag = "SPREAD",
             dmg = D("up to 6,000 / 2s, 20s", "up to 12,000 / 2s + bleed, 30s", "up to 12,000 / 2s, 20s", "up to 14,000 / 2s + bleed, 30s"),
             debuff = "Proximity damage. [HC] bleed for 15s.",
@@ -70,6 +83,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Bone Storm Bleed",
+            spellId = 69075,
+            icon = "Interface\\Icons\\Ability_Gouge",
+            phase = "Bone Storm",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "Bleed after Bone Storm ticks", "--", "Bleed after Bone Storm ticks"),
@@ -83,6 +99,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "deathwhisper",
+    icon = "Interface\\Icons\\Spell_Shadow_Skull",
     name = "Lady Deathwhisper",
     short = "Deathwhisper",
     raid = "ICC",
@@ -108,6 +125,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Mana Barrier",
+            spellId = 70842,
+            icon = "Interface\\Icons\\Spell_Shadow_DetectLesserInvisibility",
+            phase = "Phase 1 · Mana Barrier",
             tag = "CD",
             dmg = D("Absorbs damage into mana", "Absorbs damage into mana", "Absorbs damage into mana", "Absorbs damage into mana"),
             debuff = "Phase 1 shield",
@@ -117,6 +137,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Death and Decay",
+            spellId = 71001,
+            icon = "Interface\\Icons\\Spell_Shadow_DeathAndDecay",
+            phase = "Phase 1 · Mana Barrier",
             tag = "AVOID",
             dmg = D("4,500 Shadow/sec, 10s", "4,500 Shadow/sec, 10s", "6,000 Shadow/sec, 10s", "6,000 Shadow/sec, 10s"),
             debuff = "Ground void",
@@ -126,6 +149,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Cult Adds",
+            spellId = 70897,
+            icon = "Interface\\Icons\\Spell_Shadow_RaiseDead",
+            phase = "Phase 1 · Mana Barrier",
             tag = "INTERRUPT",
             roles = { "Tank", "Melee", "Ranged", "Healer" },
             dmg = D("Martyrdom 12,000 / Cleave ~15k", "Martyrdom 25,000 / Cleave ~16.7k", "Martyrdom 25,000 / Cleave ~16.7k", "Martyrdom 50,000 / Cleave ~20k"),
@@ -136,6 +162,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Dominate Mind",
+            spellId = 71289,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowWordDominate",
+            phase = "Phase 1 · Mana Barrier",
             tag = "DISPEL",
             dmg = D("25-man / some 10H: MC", "MC 1 player, +200% dmg", "MC 1 player, +200% dmg", "MC 3 players, +200% dmg"),
             debuff = "Mind control ~12s",
@@ -145,6 +174,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Frostbolt",
+            spellId = 71420,
+            icon = "Interface\\Icons\\Spell_Frost_FrostBolt02",
+            phase = "Phase 2",
             tag = "INTERRUPT",
             roles = { "Tank", "Melee", "Ranged" },
             dmg = D("~42,000 Frost", "~46,000 Frost", "~52,000 Frost", "~60,000 Frost"),
@@ -155,6 +187,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Touch of Insignificance",
+            spellId = 71204,
+            icon = "Interface\\Icons\\Ability_Hibernation",
+            phase = "Phase 2",
             tag = "SWAP",
             roles = { "Tank" },
             dmg = D("-20% threat / stack, max 5", "-20% threat / stack, max 5", "-20% threat / stack, max 5", "-20% threat / stack, max 5"),
@@ -165,6 +200,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Vengeful Shade",
+            spellId = 71544,
+            icon = "Interface\\Icons\\Spell_Shadow_SoulLeech_3",
+            phase = "Phase 2",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "Shade melee + fixate", "--", "Shade melee + fixate"),
@@ -178,6 +216,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "gunship",
+    icon = "Interface\\Icons\\INV_Misc_EngGizmos_03",
     name = "Icecrown Gunship Battle",
     short = "Gunship",
     raid = "ICC",
@@ -203,6 +242,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Boarding Party",
+            spellId = 69651,
+            icon = "Interface\\Icons\\Ability_Warrior_SavageBlow",
+            phase = "Defense",
             tag = "STACK",
             dmg = D("Wounding Strike + Bladestorm", "Same, higher HP", "Healing cut 40%", "Healing cut 40%"),
             debuff = "Wounding Strike reduces healing",
@@ -212,6 +254,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Rocket Artillery",
+            spellId = 69678,
+            icon = "Interface\\Icons\\INV_Misc_MissileLarge_Red",
+            phase = "Defense",
             tag = "AVOID",
             dmg = D("~7,000 Fire + ship damage", "~7,000 Fire + knockback", "~7,000 Fire + ship damage", "~7,000 Fire + knockback"),
             debuff = "[HC] 7 yd knockback",
@@ -221,6 +266,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Below Zero",
+            spellId = 69705,
+            icon = "Interface\\Icons\\Spell_Frost_FrostNova",
+            phase = "Offense",
             tag = "CD",
             roles = { "Tank", "Melee", "Healer" },
             dmg = D("Cannons frozen", "Cannons frozen, mage has more HP", "Cannons frozen", "Cannons frozen, mage has more HP"),
@@ -231,6 +279,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Cannon Heat",
+            spellId = 69400,
+            icon = "Interface\\Icons\\INV_Misc_EngGizmos_03",
+            phase = "Offense",
             tag = "CD",
             roles = { "Melee", "Ranged" },
             dmg = D("Heat shot up to ~10k siege", "Heat shot up to ~10k siege", "Heat shot up to ~10k siege", "Heat shot up to ~10k siege"),
@@ -241,6 +292,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Burning Pitch",
+            spellId = 69660,
+            icon = "Interface\\Icons\\Spell_Fire_Immolation",
+            phase = "Defense",
             tag = "INTERRUPT",
             dmg = D("17,250 siege + 7,500 Fire/3s", "Same, faster ranks", "Same", "Same, faster ranks"),
             debuff = "Ship takes heavy siege damage",
@@ -253,6 +307,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "saurfang",
+    icon = "Interface\\Icons\\Spell_DeathKnight_DeathStrike",
     name = "Deathbringer Saurfang",
     short = "Saurfang",
     raid = "ICC",
@@ -278,6 +333,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Rune of Blood",
+            spellId = 72410,
+            icon = "Interface\\Icons\\Spell_DeathKnight_DeathStrike",
+            phase = "Encounter",
             tag = "SWAP",
             roles = { "Tank", "Healer" },
             dmg = D("Leech ~6,000, heals boss x10", "Leech ~6,000, heals boss x10", "Leech ~7,000, heals boss x10", "Leech ~7,000, heals boss x10"),
@@ -288,6 +346,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Mark of the Fallen Champion",
+            spellId = 72293,
+            icon = "Interface\\Icons\\Spell_DeathKnight_BladedArmor",
+            phase = "Encounter",
             tag = "CD",
             dmg = D("~4,500 extra per swing", "~4,500 extra per swing", "~6,500 extra per swing", "~6,500 extra per swing"),
             debuff = "Marked player takes tank hits. Death heals boss 5% (20% HC).",
@@ -297,6 +358,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Boiling Blood",
+            spellId = 72385,
+            icon = "Interface\\Icons\\Spell_DeathKnight_BloodBoil",
+            phase = "Encounter",
             tag = "DISPEL",
             dmg = D("5,000 / 3s for 24s, 1 target", "5,000 / 3s for 24s, 1 target", "5,000 / 3s for 24s, 3 targets", "5,000 / 3s for 24s, 3 targets"),
             debuff = "Physical DoT",
@@ -306,6 +370,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Blood Beast",
+            spellId = 72172,
+            icon = "Interface\\Icons\\Spell_Shadow_Rune",
+            phase = "Encounter",
             tag = "CD",
             dmg = D("2 beasts", "2 beasts + Scent of Blood", "5 beasts", "5 beasts + Scent of Blood"),
             debuff = "Each beast hit feeds Blood Power / Mark energy",
@@ -315,6 +382,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Blood Nova",
+            spellId = 72380,
+            icon = "Interface\\Icons\\Spell_DeathKnight_BloodBoil",
+            phase = "Encounter",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "~8,000 Physical, 12 yd", "--", "~10,000 Physical, 12 yd"),
@@ -325,6 +395,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Frenzy",
+            spellId = 72737,
+            icon = "Interface\\Icons\\Spell_Shadow_DeathPact",
+            phase = "Encounter",
             tag = "CD",
             dmg = D("+30% attack speed", "+30% attack speed", "+30% attack speed", "+30% attack speed"),
             debuff = "Starts at 30% HP",
@@ -337,6 +410,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "festergut",
+    icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
     name = "Festergut",
     short = "Festergut",
     raid = "ICC",
@@ -362,6 +436,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Gaseous Blight",
+            spellId = 69157,
+            icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+            phase = "Encounter",
             tag = "CD",
             dmg = D("~3,000 / 2s, drops per Inhale", "~4,500 / 2s, drops per Inhale", "~4,500 / 2s, drops per Inhale", "~6,500 / 2s, drops per Inhale"),
             debuff = "Raid-wide shadow DoT",
@@ -371,6 +448,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Inhale Blight",
+            spellId = 69165,
+            icon = "Interface\\Icons\\Spell_Shadow_CreepingPlague",
+            phase = "Encounter",
             tag = "CD",
             roles = { "Tank", "Healer" },
             dmg = D("+30% damage/speed per stack", "+30% damage/speed per stack", "+30% damage/speed per stack", "+30% damage/speed per stack"),
@@ -381,6 +461,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Gas Spore",
+            spellId = 69279,
+            icon = "Interface\\Icons\\Spell_Shadow_CreepingPlague",
+            phase = "Encounter",
             tag = "SOAK",
             dmg = D("2 spores; Inoculated -25% shadow, max 3", "2 spores; Inoculated max 3", "3 spores; Inoculated max 3", "3 spores; Inoculated max 3"),
             debuff = "Explodes after 12s, ~2,000/sec for 6s within 8 yd",
@@ -390,6 +473,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Pungent Blight",
+            spellId = 69195,
+            icon = "Interface\\Icons\\Spell_Shadow_AbominationExplosion",
+            phase = "Encounter",
             tag = "CD",
             dmg = D("~44,000 Shadow", "~50,000 Shadow", "~65,000 Shadow", "~75,000 Shadow"),
             debuff = "Wipes Inoculated and Inhale stacks",
@@ -399,6 +485,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Gastric Bloat",
+            spellId = 72219,
+            icon = "Interface\\Icons\\Ability_Creature_Disease_02",
+            phase = "Encounter",
             tag = "SWAP",
             roles = { "Tank", "Healer" },
             dmg = D("~10,000 Nature +10% dmg/stack", "~12,500 Nature +10%/stack", "~12,500 Nature +10%/stack", "~15,000 Nature +10%/stack"),
@@ -409,6 +498,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Vile Gas",
+            spellId = 69240,
+            icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+            phase = "Encounter",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "~4,000 / 2s + splash 8 yd", "--", "~6,500 / 2s + splash 8 yd"),
@@ -422,6 +514,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "rotface",
+    icon = "Interface\\Icons\\Ability_Creature_Disease_02",
     name = "Rotface",
     short = "Rotface",
     raid = "ICC",
@@ -447,6 +540,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Slime Spray",
+            spellId = 69508,
+            icon = "Interface\\Icons\\Spell_Fire_Felcano",
+            phase = "Encounter",
             tag = "AVOID",
             dmg = D("~5,500 Nature/sec for 5s", "~5,500 Nature/sec for 5s", "~5,500 Nature/sec for 5s", "~5,500 Nature/sec for 5s"),
             debuff = "Frontal cone channel",
@@ -456,6 +552,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Mutated Infection",
+            spellId = 69674,
+            icon = "Interface\\Icons\\Ability_Creature_Disease_02",
+            phase = "Encounter",
             tag = "DISPEL",
             dmg = D("~3,500/sec, -50% healing", "~4,000/sec, -75% healing", "~4,000/sec, -50% healing", "~5,000/sec, -75% healing"),
             debuff = "12s disease. Small Ooze spawns when it ends.",
@@ -465,6 +564,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Ooze Flood",
+            spellId = 69789,
+            icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+            phase = "Encounter",
             tag = "AVOID",
             dmg = D("~4,500/sec + slow", "~5,500/sec + slow", "~5,500/sec + slow", "~5,500/sec + slow"),
             debuff = "Quarter-room flood, 20s",
@@ -474,6 +576,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Big Ooze",
+            spellId = 69760,
+            icon = "Interface\\Icons\\INV_Misc_Slime_01",
+            phase = "Encounter",
             tag = "AVOID",
             roles = { "Tank", "Healer" },
             dmg = D("Radiating ~4,500/2s; not tankable", "Radiating ~5,000/2s", "Radiating ~5,500/2s", "Radiating ~6,500/2s"),
@@ -484,6 +589,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Unstable Ooze Explosion",
+            spellId = 69839,
+            icon = "Interface\\Icons\\Spell_Shadow_AbominationExplosion",
+            phase = "Encounter",
             tag = "SPREAD",
             dmg = D("3 missiles ~10,000", "3 missiles ~12,000", "8 missiles ~12,000", "8 missiles ~15,000"),
             debuff = "Cast at 5 Unstable stacks",
@@ -493,6 +601,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Sticky Ooze",
+            spellId = 69774,
+            icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+            phase = "Encounter",
             tag = "AVOID",
             dmg = D("~3,000/sec + 50% slow", "~3,000/sec + 50% slow", "~3,000/sec + 50% slow", "~3,000/sec + 50% slow"),
             debuff = "Puddle from oozes",
@@ -505,6 +616,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "putricide",
+    icon = "Interface\\Icons\\INV_Potion_97",
     name = "Professor Putricide",
     short = "Putricide",
     raid = "ICC",
@@ -530,6 +642,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Slime Puddle",
+            spellId = 70341,
+            icon = "Interface\\Icons\\Ability_Creature_Poison_02",
+            phase = "Phase 1",
             tag = "AVOID",
             dmg = D("~4,500 Nature/sec", "~5,500 Nature/sec", "~4,500 Nature/sec", "~4,500 Nature/sec"),
             debuff = "Growing green puddle",
@@ -539,6 +654,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Volatile Ooze",
+            spellId = 70447,
+            icon = "Interface\\Icons\\INV_Misc_Slime_01",
+            phase = "Phase 1",
             tag = "AVOID",
             dmg = D("Adhesive ~4,500/sec; explode ~70k split", "Same", "Adhesive ~6,500/sec; explode ~70k split", "Same"),
             debuff = "Root + green beam chase",
@@ -548,6 +666,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Gas Cloud",
+            spellId = 70672,
+            icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+            phase = "Phase 1",
             tag = "AVOID",
             dmg = D("Gaseous Bloat stacks; Expunged Gas", "Same", "Same", "Same"),
             debuff = "Orange add chases its target",
@@ -557,6 +678,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Malleable Goo",
+            spellId = 70852,
+            icon = "Interface\\Icons\\INV_Misc_Herb_EvergreenMoss",
+            phase = "Phase 2",
             tag = "AVOID",
             dmg = D("~10,000 + 200% haste slow", "~20,000 + 250% slow", "~15,000 + 200% slow", "~25,000 + 250% slow"),
             debuff = "Green missile line",
@@ -566,6 +690,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Choking Gas Bomb",
+            spellId = 71255,
+            icon = "Interface\\Icons\\Ability_Creature_Cursed_01",
+            phase = "Phase 2",
             tag = "AVOID",
             dmg = D("~5,500 then explode ~16,000", "~6,500 then explode ~20,000", "~6,500 then explode ~20,000", "~7,000 then explode ~30,000"),
             debuff = "Hit chance -75% / [HC] -100%",
@@ -575,6 +702,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Mutated Plague",
+            spellId = 72451,
+            icon = "Interface\\Icons\\Ability_Rogue_DeviousPoisons",
+            phase = "Phase 3",
             tag = "SWAP",
             roles = { "Tank", "Healer" },
             dmg = D("Raid shadow tick, grows per stack", "Same, harder", "Same", "Same, harder"),
@@ -585,6 +715,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Unbound Plague",
+            spellId = 70911,
+            icon = "Interface\\Icons\\Spell_Shadow_CurseOfSargeras",
+            phase = "Phase 1",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "Ramping shadow, jumps nearby", "--", "Ramping shadow, jumps nearby"),
@@ -595,6 +728,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Gas / Ooze Variable",
+            spellId = 74119,
+            icon = "Interface\\Icons\\INV_Potion_97",
+            phase = "Phase 1",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "10H: both adds on transition", "--", "25H: raid split Gas vs Ooze"),
@@ -608,6 +744,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "bpc",
+    icon = "Interface\\Icons\\Spell_Shadow_Charm",
     name = "Blood Prince Council",
     short = "Princes",
     raid = "ICC",
@@ -633,6 +770,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Invocation of Blood",
+            spellId = 70952,
+            icon = "Interface\\Icons\\Spell_Shadow_Charm",
+            phase = "Invocation",
             tag = "SWAP",
             dmg = D("Only empowered prince is damageable", "Same", "Same", "Same"),
             debuff = "Swaps about every 30s",
@@ -642,6 +782,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Saber Lash",
+            spellId = 71021,
+            icon = "Interface\\Icons\\Ability_Warrior_Cleave",
+            phase = "Invocation",
             tag = "STACK",
             roles = { "Tank" },
             dmg = D("Split between stacked tanks", "Split between stacked tanks", "Split between stacked tanks", "Split between stacked tanks"),
@@ -652,6 +795,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Kinetic Bomb",
+            spellId = 72080,
+            icon = "Interface\\Icons\\Spell_Holy_PureOfHeart",
+            phase = "Invocation",
             tag = "SOAK",
             dmg = D("~12,000 Physical raid + knock", "~12,000, bombs fall faster", "~12,000 Physical raid + knock", "~12,000, bombs fall faster"),
             debuff = "Explodes on floor contact",
@@ -661,6 +807,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Shock Vortex",
+            spellId = 72037,
+            icon = "Interface\\Icons\\Spell_Nature_EarthBind",
+            phase = "Invocation",
             tag = "AVOID",
             dmg = D("~8,000 + knock, 12 yd", "~8,000 + knock", "~7,000 empowered raid vortex", "~7,000 empowered raid vortex"),
             debuff = "White swirl, then vortex",
@@ -670,6 +819,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Ball of Flame",
+            spellId = 71718,
+            icon = "Interface\\Icons\\Spell_Fire_SealOfFire",
+            phase = "Invocation",
             tag = "SOAK",
             dmg = D("Min ~7,500, grows if unsoaked", "Empowered flame + trail", "Min ~10,000", "Empowered flame + trail"),
             debuff = "Taldaram orb follows a player",
@@ -679,6 +831,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Shadow Lance",
+            spellId = 71405,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt",
+            phase = "Invocation",
             tag = "CD",
             roles = { "Tank", "Healer" },
             dmg = D("~16,000 Shadow", "~16,000 / empowered ~80,000", "~17,500 Shadow", "~17,500 / empowered ~87,000"),
@@ -689,6 +844,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Glittering Sparks",
+            spellId = 71807,
+            icon = "Interface\\Icons\\Spell_Fire_Flare",
+            phase = "Invocation",
             tag = "DISPEL",
             dmg = D("~13,000 Fire over 8s", "~13,000 + 40% slow", "~16,000 Fire over 8s", "~16,000 + 40% slow"),
             debuff = "Magic cone, dispellable",
@@ -698,6 +856,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Shadow Prison",
+            spellId = 72998,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowEmbrace",
+            phase = "Invocation",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "350 + 500/sec while moving", "--", "350 + 500/sec while moving"),
@@ -711,6 +872,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "lanathel",
+    icon = "Interface\\Icons\\Spell_Shadow_BloodBoil",
     name = "Blood-Queen Lana'thel",
     short = "Lana'thel",
     raid = "ICC",
@@ -736,6 +898,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Blood Mirror",
+            spellId = 70821,
+            icon = "Interface\\Icons\\Spell_Shadow_ImprovedVampiricEmbrace",
+            phase = "Ground Phase",
             tag = "STACK",
             roles = { "Tank", "Healer" },
             dmg = D("OT takes 100% of MT damage as Shadow", "Same", "Same", "Same"),
@@ -746,6 +911,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Delirious Slash",
+            spellId = 71623,
+            icon = "Interface\\Icons\\Ability_Warlock_EverlastingAffliction",
+            phase = "Ground Phase",
             tag = "CD",
             roles = { "Tank", "Healer" },
             dmg = D("Bleed ~5,000 / 3s", "Bleed ~7,000 / 3s", "Bleed ~5,000 / 3s", "Bleed ~8,000 / 3s"),
@@ -756,6 +924,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Vampiric Bite",
+            spellId = 71726,
+            icon = "Interface\\Icons\\INV_Misc_MonsterFang_01",
+            phase = "Ground Phase",
             tag = "CD",
             dmg = D("Bite ~13,000; Essence +100% dmg", "Bite ~11,000; Essence +100% dmg", "Bite ~13,000; Essence +100% dmg", "Bite ~11,000; Essence +100% dmg"),
             debuff = "Frenzied Bloodthirst: bite or mind control",
@@ -765,6 +936,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Pact of the Darkfallen",
+            spellId = 71340,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowEmbrace",
+            phase = "Ground Phase",
             tag = "STACK",
             dmg = D("3,500 Shadow/sec to nearby unlinked", "Same", "Same", "Same"),
             debuff = "Linked players must meet within 5 yd",
@@ -774,6 +948,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Swarming Shadows",
+            spellId = 71264,
+            icon = "Interface\\Icons\\Spell_Shadow_Shadowfiend",
+            phase = "Ground Phase",
             tag = "AVOID",
             dmg = D("~2,500 Shadow/sec in the pool", "~2,500 Shadow/sec in the pool", "~2,500 Shadow/sec in the pool", "~2,500 Shadow/sec in the pool"),
             debuff = "Drops shadow pools for 6s",
@@ -783,6 +960,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Bloodbolt Whirl",
+            spellId = 71772,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt",
+            phase = "Air Phase",
             tag = "CD",
             dmg = D("~10,000 Shadow splash 6 yd", "~15,000 Shadow splash 6 yd", "~10,000 Shadow splash 6 yd", "~17,000 Shadow splash 6 yd"),
             debuff = "Air phase, 6 seconds of bolts",
@@ -792,6 +972,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Shroud of Sorrow",
+            spellId = 70986,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadesOfDarkness",
+            phase = "Ground Phase",
             tag = "CD",
             dmg = D("4,500 Shadow / 2s", "4,500 + 5% per vampire", "4,500 Shadow / 2s", "4,500 + 5% per vampire"),
             debuff = "[HC] Presence of the Darkfallen",
@@ -801,6 +984,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Presence of the Darkfallen",
+            spellId = 70994,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadesOfDarkness",
+            phase = "Ground Phase",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "Shroud +5% per vampire", "--", "Shroud +5% per vampire"),
@@ -814,6 +1000,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "valithria",
+    icon = "Interface\\Icons\\Spell_Nature_Regeneration",
     name = "Valithria Dreamwalker",
     short = "Valithria",
     raid = "ICC",
@@ -839,6 +1026,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Suppresser",
+            spellId = 70588,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowEmbrace",
+            phase = "Adds",
             tag = "CD",
             dmg = D("-10% healing on Valithria per cast", "Same, more adds", "Same", "Same, more adds"),
             debuff = "Channel on the dragon",
@@ -848,6 +1038,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Nightmare Portal",
+            spellId = 71987,
+            icon = "Interface\\Icons\\Spell_Arcane_PortalDalaran",
+            phase = "Portals",
             tag = "SOAK",
             roles = { "Healer", "Melee", "Ranged" },
             dmg = D("Dream Clouds inside", "Dream Clouds inside", "8 portals", "8 portals"),
@@ -858,6 +1051,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Blazing Skeleton",
+            spellId = 69325,
+            icon = "Interface\\Icons\\Spell_Fire_Immolation",
+            phase = "Adds",
             tag = "CD",
             dmg = D("Lay Waste ~4,000 / 2s", "Lay Waste ~5,000 / 2s", "Lay Waste ~4,000 / 2s", "Lay Waste ~5,000 / 2s"),
             debuff = "Raid fire pulse",
@@ -867,6 +1063,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Risen Archmage",
+            spellId = 70759,
+            icon = "Interface\\Icons\\Spell_Frost_FrostBolt02",
+            phase = "Adds",
             tag = "INTERRUPT",
             dmg = D("Frostbolt Volley ~9,500 / Column ~12k", "Volley ~12,000 / Column ~15k", "Volley ~9,500 / Column ~12k", "Volley ~12,000 / Column ~15k"),
             debuff = "Mana Void drains mana",
@@ -876,6 +1075,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Gluttonous Abomination",
+            spellId = 70633,
+            icon = "Interface\\Icons\\Spell_Shadow_CorpseExplode",
+            phase = "Adds",
             tag = "DISPEL",
             dmg = D("Gut Spray disease + rot worms", "Gut Spray harder", "Gut Spray disease + rot worms", "Gut Spray harder"),
             debuff = "Disease, +physical damage taken",
@@ -885,6 +1087,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Blistering Zombie",
+            spellId = 70744,
+            icon = "Interface\\Icons\\Spell_Shadow_PlagueCloud",
+            phase = "Adds",
             tag = "AVOID",
             dmg = D("Acid Burst ~10,000 + pool", "Acid Burst ~12,500 + pool", "Acid Burst ~10,000 + pool", "Acid Burst ~12,500 + pool"),
             debuff = "Explodes on death",
@@ -897,6 +1102,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "sindragosa",
+    icon = "Interface\\Icons\\Spell_Frost_FrostNova",
     name = "Sindragosa",
     short = "Sindragosa",
     raid = "ICC",
@@ -922,6 +1128,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Frost Breath",
+            spellId = 69649,
+            icon = "Interface\\Icons\\Spell_Frost_FrostNova",
+            phase = "Phase 1 · Land",
             tag = "SWAP",
             roles = { "Tank", "Healer" },
             dmg = D("~30,000 Frost + slow stacks", "~40,000 Frost + slow stacks", "~40,000 Frost + slow stacks", "~60,000 Frost + slow stacks"),
@@ -932,6 +1141,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Cleave / Tail Smash",
+            spellId = 71077,
+            icon = "Interface\\Icons\\INV_Misc_Bone_03",
+            phase = "Phase 1 · Land",
             tag = "AVOID",
             roles = { "Tank", "Melee" },
             dmg = D("Cleave front; Tail ~15,000 + knock", "Same", "Same", "Same"),
@@ -942,6 +1154,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Frost Aura",
+            spellId = 70084,
+            icon = "Interface\\Icons\\Spell_Frost_FrostShock",
+            phase = "Phase 1 · Land",
             tag = "CD",
             dmg = D("3,000 Frost / 3s", "3,750 Frost / 3s", "3,750 Frost / 3s", "4,500 Frost / 3s"),
             debuff = "Raid-wide frost tick",
@@ -951,6 +1166,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Unchained Magic",
+            spellId = 69762,
+            icon = "Interface\\Icons\\Spell_Arcane_FocusedPower",
+            phase = "Phase 1 · Land",
             tag = "AVOID",
             roles = { "Healer", "Ranged" },
             dmg = D("Instability 2,000 per spell", "Instability 2,000 per spell", "Instability 2,000 per spell", "Instability 2,000 per spell"),
@@ -961,6 +1179,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Ice Tomb",
+            spellId = 70157,
+            icon = "Interface\\Icons\\Spell_Frost_FrozenCore",
+            phase = "Phase 1 · Land",
             tag = "SOAK",
             dmg = D("Beacon then ~16,000; 2 tombs", "Beacon then ~16,000; 2 tombs", "Beacon then ~16,000; more tombs", "Beacon then ~16,000; more tombs"),
             debuff = "Tomb blocks LOS. Asphyxiation 8% HP/sec",
@@ -970,6 +1191,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Blistering Cold",
+            spellId = 70123,
+            icon = "Interface\\Icons\\Spell_Frost_IceFloes",
+            phase = "Air Phase",
             tag = "AVOID",
             dmg = D("30,000 Frost, 25 yd", "35,000 Frost, 25 yd", "45,000 Frost, 25 yd", "60,000 Frost, 25 yd"),
             debuff = "Icy Grip pulls in, then Cold",
@@ -979,6 +1203,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Frost Bomb",
+            spellId = 69845,
+            icon = "Interface\\Icons\\Spell_Frost_ChillingBlast",
+            phase = "Air Phase",
             tag = "AVOID",
             dmg = D("~25,000 Frost in LOS", "~25,000 Frost in LOS", "~25,000 Frost in LOS", "~25,000 Frost in LOS"),
             debuff = "Air phase bombs",
@@ -988,6 +1215,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Mystic Buffet",
+            spellId = 70128,
+            icon = "Interface\\Icons\\Spell_Arcane_Arcane03",
+            phase = "Phase 3 · Land",
             tag = "STACK",
             dmg = D("+15% magic taken / stack", "+15% magic taken / stack", "+15% magic taken / stack", "+15% magic taken / stack"),
             debuff = "P3 stack every 5s in LOS",
@@ -997,6 +1227,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Permeating Chill",
+            spellId = 70109,
+            icon = "Interface\\Icons\\Spell_Frost_ColdHearted",
+            phase = "Phase 3 · Land",
             tag = "CD",
             roles = { "Melee", "Tank" },
             dmg = D("Chilled to the Bone ~1,000/2s per stack", "Same", "Same", "Same"),
@@ -1010,6 +1243,7 @@ GBG.RegisterBoss({
 
 GBG.RegisterBoss({
     id = "lichking",
+    icon = "Interface\\Icons\\Achievement_Boss_LichKing",
     name = "The Lich King",
     short = "Lich King",
     raid = "ICC",
@@ -1035,6 +1269,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Infest",
+            spellId = 70541,
+            icon = "Interface\\Icons\\Spell_Shadow_Shadowfiend",
+            phase = "Phase 1",
             tag = "CD",
             dmg = D("~7,000 + rising tick until >90% HP", "~10,000 + rising tick until >90% HP", "~10,000 + rising tick until >90% HP", "~18,000 + rising tick until >90% HP"),
             debuff = "Tick grows until the player is above 90%",
@@ -1044,6 +1281,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Necrotic Plague",
+            spellId = 70337,
+            icon = "Interface\\Icons\\Spell_Shadow_CurseOfSargeras",
+            phase = "Phase 1",
             tag = "DISPEL",
             dmg = D("~50,000 / 5s", "~100,000 / 5s", "~75,000 / 5s", "~75,000 / 5s"),
             debuff = "Jumps on expire. Dispel drops a stack. Death adds a stack. LK gains Plague Siphon.",
@@ -1053,6 +1293,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Shadow Trap",
+            spellId = 73539,
+            icon = "Interface\\Icons\\Spell_Shadow_Shadowfury",
+            phase = "Phase 1",
             tag = "AVOID",
             dmg = D("~25,000 Shadow + knock off platform", "~25,000 Shadow + knock", "~25,000 Shadow + knock", "~25,000 Shadow + knock"),
             debuff = "Trap drops at the targeted location",
@@ -1062,6 +1305,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Shambling Horror",
+            spellId = 72149,
+            icon = "Interface\\Icons\\Ability_Warrior_Cleave",
+            phase = "Phase 1",
             tag = "AVOID",
             roles = { "Tank", "Melee" },
             dmg = D("Shockwave 150% frontal", "Shockwave 150% frontal", "Shockwave 150% frontal", "Shockwave 150% frontal"),
@@ -1072,6 +1318,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Remorseless Winter",
+            spellId = 68981,
+            icon = "Interface\\Icons\\Spell_Frost_FrostNova",
+            phase = "Transition",
             tag = "CD",
             dmg = D("~7,500 Frost/sec", "~10,000 Frost/sec", "~10,000 Frost/sec", "~15,000 Frost/sec"),
             debuff = "Transition storm, 45 yd",
@@ -1081,6 +1330,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Soul Reaper",
+            spellId = 69409,
+            icon = "Interface\\Icons\\Spell_Shadow_SoulLeech_3",
+            phase = "Phase 2 · Val'kyrs",
             tag = "SWAP",
             roles = { "Tank", "Healer" },
             dmg = D("50,000 Shadow then +100% LK damage", "60,000 then haste/damage buff", "60,000 then +100% damage", "70,000 then haste/damage buff"),
@@ -1091,6 +1343,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Defile",
+            spellId = 72762,
+            icon = "Interface\\Icons\\Spell_Shadow_Shadowfury",
+            phase = "Phase 2 · Val'kyrs",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "5,000 Shadow/sec, grows", "--", "10,000 Shadow/sec, grows"),
@@ -1101,6 +1356,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Val'kyr Shadowguard",
+            spellId = 69037,
+            icon = "Interface\\Icons\\Spell_Holy_Resurrection",
+            phase = "Phase 2 · Val'kyrs",
             tag = "CD",
             dmg = D("Grab and carry off the edge", "Grab; Life Siphon on heroic", "3 Val'kyr on 25N", "Grab; Life Siphon on heroic"),
             debuff = "Player dropped if Val'kyr leaves",
@@ -1110,6 +1368,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Harvest Soul",
+            spellId = 68980,
+            icon = "Interface\\Icons\\Spell_Shadow_SoulLeech_3",
+            phase = "Phase 3 · Harvest Soul",
             tag = "CD",
             dmg = D("~7,500 Shadow/sec, then Frostmourne", "~15,000 Shadow/sec, then Frostmourne", "~7,500 raid / channel", "~20,000 Shadow/sec, raid Harvest"),
             debuff = "P3: soul goes inside Frostmourne",
@@ -1119,6 +1380,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Vile Spirits",
+            spellId = 70498,
+            icon = "Interface\\Icons\\Spell_Shadow_Shadowfiend",
+            phase = "Phase 3 · Harvest Soul",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "~36,000 Shadow burst", "--", "~36,000 Shadow burst"),

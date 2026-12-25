@@ -7,6 +7,7 @@ local D = GBG.D
 
 GBG.RegisterBoss({
     id = "halion",
+    icon = "Interface\\Icons\\Spell_Fire_Fire",
     name = "Halion",
     short = "Halion",
     raid = "RS",
@@ -32,6 +33,9 @@ GBG.RegisterBoss({
     abilities = {
         {
             name = "Flame Breath / Dark Breath",
+            spellId = 74525,
+            icon = "Interface\\Icons\\Spell_Fire_Fire",
+            phase = "Phase 1 · Physical Realm",
             tag = "AVOID",
             roles = { "Tank", "Melee" },
             dmg = D("~20,000 cone", "~20,000 cone", "~30,000 cone", "~30,000 cone"),
@@ -42,6 +46,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Cleave / Tail Lash",
+            spellId = 74531,
+            icon = "Interface\\Icons\\Ability_Warrior_Cleave",
+            phase = "Phase 1 · Physical Realm",
             tag = "AVOID",
             roles = { "Tank", "Melee" },
             dmg = D("Cleave 75% + Tail ~3,500 stun", "Cleave 75% + Tail ~3,500 stun", "Cleave 75% + Tail ~3,500 stun", "Cleave 75% + Tail ~3,500 stun"),
@@ -52,6 +59,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Fiery Combustion",
+            spellId = 74562,
+            icon = "Interface\\Icons\\Spell_Fire_Immolation",
+            phase = "Phase 1 · Physical Realm",
             tag = "DISPEL",
             dmg = D("4,000 Fire / 2s, 30s; drop scales", "4,000 Fire / 2s; [HC] stacking fire DoT", "4,000 Fire / 2s, 30s; drop scales", "4,000 Fire / 2s; [HC] stacking fire DoT"),
             debuff = "Mark of Combustion. Drop knocks back.",
@@ -61,6 +71,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Meteor Strike",
+            spellId = 74648,
+            icon = "Interface\\Icons\\Spell_Fire_SelfDestruct",
+            phase = "Phase 1 · Physical Realm",
             tag = "AVOID",
             dmg = D("~20,000 Fire, 12 yd + X flames", "~20,000 + blast wave", "~20,000 Fire, 12 yd + X flames", "~20,000 + Living Inferno / Embers"),
             debuff = "Impact marker, then fire lines",
@@ -70,6 +83,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Soul Consumption",
+            spellId = 74792,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowEmbrace",
+            phase = "Phase 2 · Twilight Realm",
             tag = "DISPEL",
             dmg = D("4,000 Shadow / 2s, 30s; drop scales", "4,000 Shadow / 2s; [HC] slow zone", "4,000 Shadow / 2s, 30s; drop scales", "4,000 Shadow / 2s; [HC] slow zone"),
             debuff = "Mark of Consumption. Drop pulls players in.",
@@ -79,6 +95,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Twilight Cutter",
+            spellId = 74768,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadowBolt",
+            phase = "Phase 2 · Twilight Realm",
             tag = "AVOID",
             dmg = D("~15,000 Shadow/sec", "~15,000 Shadow/sec; 4 orbs", "~15,000 Shadow/sec", "~15,000 Shadow/sec; 4 orbs"),
             debuff = "Beam between circling orbs, 10s",
@@ -88,6 +107,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Dusk Shroud",
+            spellId = 75476,
+            icon = "Interface\\Icons\\Spell_Shadow_ShadesOfDarkness",
+            phase = "Phase 2 · Twilight Realm",
             tag = "CD",
             dmg = D("3,000 Shadow / 2s", "3,000 Shadow / 2s", "4,500 Shadow / 2s", "4,500 Shadow / 2s"),
             debuff = "Twilight realm aura",
@@ -97,6 +119,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Corporeality",
+            spellId = 74826,
+            icon = "Interface\\Icons\\Spell_Arcane_PortalDalaran",
+            phase = "Phase 3 · Both Realms",
             tag = "CD",
             dmg = D("Keep near 50%", "Keep near 50%", "Keep near 50%", "Keep near 50%"),
             debuff = "P3: damage dealt/taken shifts by realm",
@@ -106,6 +131,9 @@ GBG.RegisterBoss({
         },
         {
             name = "Living Inferno",
+            spellId = 75885,
+            icon = "Interface\\Icons\\Spell_Fire_Fire",
+            phase = "Phase 1 · Physical Realm",
             tag = "HC",
             hcOnly = true,
             dmg = D("--", "Meteor blast wave", "--", "25H: Inferno + Living Embers"),

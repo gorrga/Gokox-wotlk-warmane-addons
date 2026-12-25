@@ -1,5 +1,5 @@
 --[[
-  Gokox Boss Guide 1.0  –  WoW 3.3.5a (WotLK)
+  Gokox Boss Guide 1.1  –  WoW 3.3.5a (WotLK)
   Per-boss ICC / Ruby Sanctum overviews for 10N, 10H, 25N, 25H.
   Works standalone. Optional DBM-Core live strip.
   Slash: /gbg
@@ -8,7 +8,7 @@
 GokoxBossGuide = GokoxBossGuide or {}
 local GBG = GokoxBossGuide
 
-GBG.VERSION = "1.0"
+GBG.VERSION = "1.1"
 GBG.ADDON = "GokoxBossGuide_Core"
 GBG.STUB = "GokoxBossGuide"
 GBG.bosses = {}
@@ -212,6 +212,91 @@ function GBG.FindBossByText(text)
         end
     end
     return nil
+end
+
+function GBG.GetAbilityIcon(ability)
+    local fallback = (ability and ability.icon) or "Interface\\Icons\\INV_Misc_Book_09"
+    if ability and ability.spellId and GetSpellInfo then
+        local icon = select(3, GetSpellInfo(ability.spellId))
+        if icon and icon ~= "" and not string.find(string.lower(icon), "questionmark", 1, true) then
+            return icon
+        end
+    end
+    return fallback
+end
+
+function GBG.GetBossIcon(boss)
+    if boss and boss.icon then return boss.icon end
+    return "Interface\\Icons\\Achievement_Boss_LichKing"
+end
+
+function GBG.GetAbilityLink(ability)
+    if not ability then return "" end
+    local spellId = ability.spellId
+    local name = ability.name or "Spell"
+    if spellId and GetSpellLink then
+        local link = GetSpellLink(spellId)
+        if link and link ~= "" then return link end
+    end
+    if spellId then
+        return string.format("|cff71d5ff|Hspell:%d|h[%s]|h|r", spellId, name)
+    end
+    return name
+end
+
+function GBG.AbilitySeverity(ability)
+    if not ability then return "deadly" end
+    if ability.hcOnly or ability.tag == "HC" then return "hc" end
+    local tag = ability.tag
+    if tag == "DISPEL" or tag == "INTERRUPT" then return "dispel" end
+    if tag == "SWAP" or tag == "SOAK" then return "tank" end
+    if tag == "CD" or tag == "STACK" then return "heal" end
+    return "deadly"
+end
+
+function GBG.InsertAbilityLink(ability)
+    local link = GBG.GetAbilityLink(ability)
+    if not link or link == "" then return end
+    local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if editBox and ChatEdit_InsertLink then
+        ChatEdit_InsertLink(link)
+    elseif ChatFrame_OpenChat then
+        ChatFrame_OpenChat(link)
+    else
+        GBG.Print(link)
+    end
+end
+
+local function CanRaidWarn()
+    if GetNumRaidMembers() <= 0 then return false end
+    local me = UnitName("player")
+    for i = 1, GetNumRaidMembers() do
+        local name, rank = GetRaidRosterInfo(i)
+        if name == me then
+            return rank and rank >= 1
+        end
+    end
+    return false
+end
+
+function GBG.PostAbilityCallout(ability, raidWarn)
+    if not ability then return end
+    local db = GBG.GetDB()
+    local diff = db and db.difficulty or "25H"
+    local todo = ability.todo
+    if type(todo) == "table" then todo = GBG.DiffValue(todo, diff) end
+    local cds = ability.cds
+    if type(cds) == "table" then cds = GBG.DiffValue(cds, diff) end
+    local msg = string.format("%s (%s): %s | CDs: %s", GBG.GetAbilityLink(ability), diff, todo or "", cds or "")
+    if raidWarn and CanRaidWarn() then
+        SendChatMessage(msg, "RAID_WARNING")
+    elseif GetNumRaidMembers() > 0 then
+        SendChatMessage(msg, "RAID")
+    elseif GetNumPartyMembers() > 0 then
+        SendChatMessage(msg, "PARTY")
+    else
+        GBG.Print(msg)
+    end
 end
 
 function GBG.AbilityVisible(ability, role, diff)

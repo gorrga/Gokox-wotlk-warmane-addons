@@ -1,4 +1,4 @@
-Gokox Boss Guide 1.0
+Gokox Boss Guide 1.1
 WoW 3.3.5a / Warmane  (Interface 30300)
 
 Copy BOTH folders into World of Warcraft/Interface/AddOns/:
@@ -16,6 +16,9 @@ Minimap
   /gbg minimap         show or hide the minimap button
 
 Slash
+  Shift-click an ability row to link the spell in chat.
+  Right-click posts a raid callout. Ctrl+Right-click sends a raid warning.
+
   /gbg                 toggle the guide
   /gbg show | hide
   /gbg lock            lock or unlock the frame

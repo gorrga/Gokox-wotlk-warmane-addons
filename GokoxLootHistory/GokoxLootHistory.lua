@@ -1,5 +1,5 @@
 --[[
-  Gokox Loot History 2.1  –  WoW 3.3.5a (WotLK / Warmane)
+  Gokox Loot History 2.2  –  WoW 3.3.5a (WotLK / Warmane)
   Records epic and legendary loot while in a party or raid.
   Uses GBT_BIS from GokoxBiSTracker when that addon is loaded.
   History is kept in SavedVariables and stays viewable after leaving the group.
@@ -7,7 +7,7 @@
 ]]
 
 local ADDON = "GokoxLootHistory"
-local VERSION = "2.1"
+local VERSION = "2.2"
 local FILTER_ALL = "ALL"
 local db
 local isActive = false
@@ -24,6 +24,7 @@ local selectedRaidId, selectedLootIdx
 local characterFilter -- "ALL" or a played character name
 local StampSessionOwner, DisplayZone, RememberPlayerProfile
 local SessionOwner, EnsureCharacterFilter, RaidMatchesCharacter, EntryVisible
+local RaidDropCount
 local CurrentBossName
 local statusFilter = "all" -- all | bisalt | bis
 local minimapBtn
@@ -106,6 +107,24 @@ end
 
 local function PlayerName()
     return (UnitName and UnitName("player")) or "Unknown"
+end
+
+local function RealmName()
+    return (GetRealmName and GetRealmName()) or ""
+end
+
+local function NormalizeCharName(name)
+    if not name or name == "" then return nil end
+    name = tostring(name)
+    local bare = name:match("^([^%-]+)")
+    return bare or name
+end
+
+local function CharKey(name)
+    name = NormalizeCharName(name or PlayerName()) or "Unknown"
+    local realm = RealmName()
+    if realm ~= "" then return name .. "-" .. realm end
+    return name
 end
 
 -- ============================================================
@@ -589,10 +608,20 @@ local function NormalizeRaids()
             if id then
                 r.id = id
                 r.loot = r.loot or {}
-                if not (r.recordedBy or r.toon or r.playerKey) then
-                    StampSessionOwner(r, PlayerName())
+                local owner = r.owner or r.character or r.recordedBy or r.toon or r.playerKey
+                if owner and owner ~= "" and owner ~= "Unknown" then
+                    -- Keep the saved owner. Never rewrite it to whoever is logged in now.
+                    r.owner = NormalizeCharName(owner)
+                    r.character = r.owner
+                    r.recordedBy = r.owner
+                    r.toon = r.owner
+                    r.playerKey = r.owner
                 else
-                    StampSessionOwner(r, r.recordedBy or r.toon or r.playerKey)
+                    r.owner = nil
+                    r.character = nil
+                    r.recordedBy = nil
+                    r.toon = nil
+                    r.playerKey = nil
                 end
                 DisplayZone(r)
                 normalized[id] = r
@@ -625,15 +654,31 @@ local function InitDB()
     if db.options.autoTrack == nil then db.options.autoTrack = true end
     if not db.colWidths then db.colWidths = {} end
     if not db.characters then db.characters = {} end
+    if not db.activeSessionByChar then db.activeSessionByChar = {} end
+    if not db.lastLeftAtByChar then db.lastLeftAtByChar = {} end
+    if not db.options.characterFilterByChar then db.options.characterFilterByChar = {} end
     NormalizeRaids()
     RememberPlayerProfile(nil)
     if LoadColWidths then LoadColWidths() end
-    if db.currentRaidId then
-        db.currentRaidId = tonumber(db.currentRaidId)
-        if not db.raids[db.currentRaidId] then
-            db.currentRaidId = nil
+    -- A single global currentRaidId leaks across alts. Keep only this character's session.
+    local key = CharKey()
+    local id = tonumber(db.activeSessionByChar[key])
+    if (not id) and db.currentRaidId then
+        local legacyId = tonumber(db.currentRaidId)
+        local legacy = legacyId and db.raids[legacyId]
+        if legacy and SessionOwner(legacy) and NormalizeCharName(SessionOwner(legacy)) == NormalizeCharName(PlayerName()) then
+            id = legacyId
+            db.activeSessionByChar[key] = id
         end
     end
+    if id and db.raids[id] and SessionOwner(db.raids[id]) and NormalizeCharName(SessionOwner(db.raids[id])) == NormalizeCharName(PlayerName()) then
+        db.currentRaidId = id
+        db.activeSessionByChar[key] = id
+    else
+        db.currentRaidId = nil
+    end
+    currentRaidId = nil
+    characterFilter = nil
 end
 
 local function LatestRaidId()
@@ -656,19 +701,40 @@ local function CountRaids()
 end
 
 function SessionOwner(raid)
-    if not raid then return PlayerName() end
-    local owner = raid.recordedBy or raid.toon or raid.playerKey
-    if owner and owner ~= "" then return owner end
-    StampSessionOwner(raid, PlayerName())
-    return raid.recordedBy
+    if not raid then return nil end
+    local owner = raid.owner or raid.character or raid.recordedBy or raid.toon or raid.playerKey
+    if not owner or owner == "" or owner == "Unknown" then return nil end
+    return NormalizeCharName(owner)
+end
+
+local function OwnerMatchesPlayer(raid, name)
+    local owner = SessionOwner(raid)
+    if not owner then return false end
+    if owner ~= NormalizeCharName(name or PlayerName()) then return false end
+    local savedRealm = raid.realm
+    local realm = RealmName()
+    if savedRealm and savedRealm ~= "" and realm ~= "" and savedRealm ~= realm then
+        return false
+    end
+    return true
 end
 
 function StampSessionOwner(raid, name)
     if not raid then return end
-    name = name or SessionOwner(raid)
+    name = NormalizeCharName(name)
+    if not name then return end
+    local existing = SessionOwner(raid)
+    if existing and existing ~= name then
+        return
+    end
+    raid.owner = name
+    raid.character = name
     raid.recordedBy = name
     raid.toon = name
     raid.playerKey = name
+    if not raid.realm or raid.realm == "" then
+        raid.realm = RealmName()
+    end
 end
 
 function RememberPlayerProfile(raid)
@@ -683,7 +749,7 @@ function RememberPlayerProfile(raid)
     db.characters[name] = db.characters[name] or {}
     if class then db.characters[name].class = class end
     if spec and spec ~= "?" then db.characters[name].spec = spec end
-    if raid then
+    if raid and OwnerMatchesPlayer(raid, name) then
         StampSessionOwner(raid, name)
         if class then raid.class = class end
         if spec and spec ~= "?" then raid.spec = spec end
@@ -699,7 +765,7 @@ local function GetPlayedCharacters()
         local extras = {}
         for _, r in pairs(db.raids) do
             local owner = SessionOwner(r)
-            if owner and owner ~= "" and not seen[owner] then
+            if owner and owner ~= "" and owner ~= "Unknown" and not seen[owner] then
                 seen[owner] = true
                 table.insert(extras, owner)
             end
@@ -728,23 +794,25 @@ function EnsureCharacterFilter()
         end
         return
     end
-    if db and db.options and db.options.characterFilter then
-        characterFilter = db.options.characterFilter
+    local saved = db and db.options and db.options.characterFilterByChar and db.options.characterFilterByChar[CharKey()]
+    if saved then
+        characterFilter = saved
         if characterFilter ~= FILTER_ALL and not IsPlayedCharacter(characterFilter) then
-            characterFilter = FILTER_ALL
+            characterFilter = PlayerName()
         end
         return
     end
-    characterFilter = FILTER_ALL
+    characterFilter = PlayerName()
 end
 
 local function SetCharacterFilter(value)
     characterFilter = value or FILTER_ALL
     if characterFilter ~= FILTER_ALL and not IsPlayedCharacter(characterFilter) then
-        characterFilter = FILTER_ALL
+        characterFilter = PlayerName()
     end
     if db and db.options then
-        db.options.characterFilter = characterFilter
+        db.options.characterFilterByChar = db.options.characterFilterByChar or {}
+        db.options.characterFilterByChar[CharKey()] = characterFilter
     end
 end
 
@@ -765,7 +833,13 @@ function RaidMatchesCharacter(raid)
     if not characterFilter or characterFilter == FILTER_ALL then
         return true
     end
-    return SessionOwner(raid) == characterFilter
+    local owner = SessionOwner(raid)
+    if not owner then return false end
+    return owner == NormalizeCharName(characterFilter)
+end
+
+local function RaidShownForFilter(raid)
+    return RaidMatchesCharacter(raid) and RaidDropCount(raid) > 0
 end
 
 function EntryVisible(entry)
@@ -842,7 +916,7 @@ local function EntryMatchesStatus(entry, class, spec)
     return true
 end
 
-local function RaidDropCount(raid)
+function RaidDropCount(raid)
     local n = 0
     if not raid or not raid.loot then return 0 end
     for _, e in ipairs(raid.loot) do
@@ -858,7 +932,7 @@ function GokoxLootHistory_CountVisible()
     local raid = selectedRaidId and db.raids[selectedRaidId]
     local n = 0
     local function consider(r)
-        if not RaidMatchesCharacter(r) then return end
+        if not RaidShownForFilter(r) then return end
         for _, entry in ipairs(r.loot or {}) do
             if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
                 n = n + 1
@@ -1011,11 +1085,28 @@ end)
 -- ============================================================
 local SESSION_RESUME_SEC = 6 * 60 * 60
 
+local function ActiveSessionId()
+    if not db then return nil end
+    db.activeSessionByChar = db.activeSessionByChar or {}
+    local id = tonumber(db.activeSessionByChar[CharKey()])
+    local raid = id and db.raids[id]
+    if raid and OwnerMatchesPlayer(raid, PlayerName()) then
+        return id
+    end
+    return nil
+end
+
+local function SetActiveSession(id)
+    if not db then return end
+    db.activeSessionByChar = db.activeSessionByChar or {}
+    db.activeSessionByChar[CharKey()] = id
+    db.currentRaidId = id
+end
+
 local function StartRaidSession()
     local id = db.nextRaidId or 1
     db.nextRaidId = id + 1
     currentRaidId = id
-    db.currentRaidId = id
     db.raids[id] = {
         id      = id,
         date    = NowString(),
@@ -1024,27 +1115,32 @@ local function StartRaidSession()
         size    = GroupSize(),
         loot    = {},
     }
+    StampSessionOwner(db.raids[id], PlayerName())
     RememberPlayerProfile(db.raids[id])
     UpgradeSessionZone(db.raids[id])
+    SetActiveSession(id)
     Print("New raid session #" .. id .. " started in " .. db.raids[id].zone)
 end
 
 local function ResumeSession(id)
-    currentRaidId = id
-    db.currentRaidId = id
-    local r = db.raids[id]
-    if r then
-        RememberPlayerProfile(r)
-        UpgradeSessionZone(r)
-        r.size = GroupSize()
-        Debug("Resumed raid session #" .. id)
+    local r = id and db.raids[id]
+    if not r or not OwnerMatchesPlayer(r, PlayerName()) then
+        return false
     end
+    currentRaidId = id
+    SetActiveSession(id)
+    RememberPlayerProfile(r)
+    UpgradeSessionZone(r)
+    r.size = GroupSize()
+    Debug("Resumed raid session #" .. id)
+    return true
 end
 
 local function CanResumeSession()
-    local id = db and tonumber(db.currentRaidId)
-    if not id or not db.raids[id] then return false end
+    local id = ActiveSessionId()
+    if not id then return false end
     local r = db.raids[id]
+    if not OwnerMatchesPlayer(r, PlayerName()) then return false end
     local zone = GetZone()
     if r.zone and zone and r.zone == zone then
         return true
@@ -1053,31 +1149,33 @@ local function CanResumeSession()
     if started > 0 and NowStamp() - started <= SESSION_RESUME_SEC then
         return true
     end
-    if db.lastLeftAt and NowStamp() - db.lastLeftAt <= 30 * 60 then
+    local leftAt = db.lastLeftAtByChar and db.lastLeftAtByChar[CharKey()]
+    if leftAt and NowStamp() - leftAt <= 30 * 60 then
         return true
     end
     return false
 end
 
 local function EnsureSession()
-    if currentRaidId and db.raids[currentRaidId] then
+    if currentRaidId and db.raids[currentRaidId] and OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName()) then
         local r = db.raids[currentRaidId]
         RememberPlayerProfile(r)
         UpgradeSessionZone(r)
         r.size = GroupSize()
         return
     end
+    currentRaidId = nil
     if CanResumeSession() then
-        ResumeSession(tonumber(db.currentRaidId))
+        ResumeSession(ActiveSessionId())
         return
     end
     StartRaidSession()
 end
 
 local function EndRaidSession()
-    db.lastLeftAt = NowStamp()
-    -- Keep db.currentRaidId so a reload / rejoin can resume, and so solo
-    -- viewing can still open the raid that just ended.
+    db.lastLeftAtByChar = db.lastLeftAtByChar or {}
+    db.lastLeftAtByChar[CharKey()] = NowStamp()
+    -- Keep this character's active session so a reload / rejoin can resume.
     currentRaidId = nil
 end
 
@@ -1176,8 +1274,11 @@ end
 local function Activate()
     if not db then InitDB() end
     RefreshClassCache()
+    if currentRaidId and db.raids[currentRaidId] and not OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName()) then
+        currentRaidId = nil
+    end
     if CanResumeSession() then
-        ResumeSession(tonumber(db.currentRaidId))
+        ResumeSession(ActiveSessionId())
     elseif not currentRaidId then
         StartRaidSession()
     end
@@ -1361,12 +1462,12 @@ local function SortedRaids()
 end
 
 local function EnsureSelectedRaid()
-    if selectedRaidId and db.raids[selectedRaidId] and RaidMatchesCharacter(db.raids[selectedRaidId]) then
+    if selectedRaidId and db.raids[selectedRaidId] and RaidShownForFilter(db.raids[selectedRaidId]) then
         return
     end
     local function usable(id)
         local r = id and db.raids[id]
-        return r and RaidMatchesCharacter(r)
+        return r and RaidShownForFilter(r)
     end
     if usable(currentRaidId) then
         selectedRaidId = currentRaidId
@@ -1377,12 +1478,12 @@ local function EnsureSelectedRaid()
         return
     end
     for _, r in ipairs(SortedRaids()) do
-        if RaidMatchesCharacter(r) then
+        if RaidShownForFilter(r) then
             selectedRaidId = r.id
             return
         end
     end
-    selectedRaidId = LatestRaidId()
+    selectedRaidId = nil
 end
 
 local function InsertItemLink(link)
@@ -1461,11 +1562,11 @@ function RefreshUI()
 
     local raidCount = 0
     for _, r in pairs(db.raids) do
-        if RaidMatchesCharacter(r) then raidCount = raidCount + 1 end
+        if RaidShownForFilter(r) then raidCount = raidCount + 1 end
     end
     local lootCount, bisMatches, altMatches = 0, 0, 0
     local raid = selectedRaidId and db.raids[selectedRaidId]
-    if raid and not RaidMatchesCharacter(raid) then raid = nil end
+    if raid and not RaidShownForFilter(raid) then raid = nil end
     if raid then DisplayZone(raid) end
     if raid and raid.loot then
         for _, entry in ipairs(raid.loot) do
@@ -1478,7 +1579,7 @@ function RefreshUI()
         end
     else
         for _, r in pairs(db.raids) do
-            if RaidMatchesCharacter(r) then
+            if RaidShownForFilter(r) then
                 for _, entry in ipairs(r.loot or {}) do
                     if EntryVisible(entry) then
                         lootCount = lootCount + 1
@@ -1499,6 +1600,8 @@ function RefreshUI()
     if raidDrop and raidDrop.label then
         if raid then
             raidDrop.label:SetText((raid.date or "") .. "  " .. DisplayZone(raid) .. "  (" .. RaidDropCount(raid) .. ")")
+        elseif characterFilter and characterFilter ~= FILTER_ALL then
+            raidDrop.label:SetText("No raids recorded for this character")
         else
             raidDrop.label:SetText("Select Raid")
         end
@@ -1895,7 +1998,7 @@ local function CreateMainFrame()
         for _, r in ipairs(SortedRaids()) do
             local raid = r
             local drops = RaidDropCount(raid)
-            if RaidMatchesCharacter(raid) then
+            if RaidShownForFilter(raid) then
                 table.insert(items, {
                     text = (raid.date or "") .. "  " .. DisplayZone(raid) .. "  (" .. drops .. ")",
                     func = function()
@@ -1907,7 +2010,11 @@ local function CreateMainFrame()
             end
         end
         if #items == 0 then
-            table.insert(items, { text = "No raids saved", func = function() end })
+            local emptyLabel = "No raids saved"
+            if characterFilter and characterFilter ~= FILTER_ALL then
+                emptyLabel = "No raids recorded for this character"
+            end
+            table.insert(items, { text = emptyLabel, func = function() end })
         end
         ShowPopup(self, items)
     end)
@@ -1945,6 +2052,11 @@ local function CreateMainFrame()
         db.raids[id] = nil
         if db.currentRaidId == id then db.currentRaidId = nil end
         if currentRaidId == id then currentRaidId = nil end
+        if db.activeSessionByChar then
+            for key, activeId in pairs(db.activeSessionByChar) do
+                if tonumber(activeId) == id then db.activeSessionByChar[key] = nil end
+            end
+        end
         selectedRaidId = nil
         selectedLootIdx = nil
         Print("Cleared raid #" .. id .. ".")
@@ -2078,7 +2190,7 @@ local function CreateMainFrame()
 
     lootList.emptyText = lootList:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     lootList.emptyText:SetPoint("TOPLEFT", 10, -12)
-    lootList.emptyText:SetText("|cff8b93a3No loot matches this character / raid / status filter.|r")
+    lootList.emptyText:SetText("|cff8b93a3No raids recorded for this character.|r")
     lootList.emptyText:Hide()
 
     mainFrame.dividers = {}
@@ -2177,14 +2289,14 @@ local function InjectTestLoot()
     -- without being in a raid.
     if not currentRaidId then
         if CanResumeSession() then
-            ResumeSession(tonumber(db.currentRaidId))
+            ResumeSession(ActiveSessionId())
         else
             StartRaidSession()
         end
     end
     if not CurrentBossName() then RememberBoss("Test Boss") end
     AddLootEntry(PlayerName(), TEST_LINK, 50604, 4, true)
-    selectedRaidId = currentRaidId or db.currentRaidId
+    selectedRaidId = currentRaidId or ActiveSessionId()
     Print("Injected a sample epic loot entry. Use /glh clear test to remove test rows.")
     if mainFrame and mainFrame:IsShown() then RefreshUI() end
 end
@@ -2231,10 +2343,14 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "PLAYER_ENTERING_WORLD" then
         if not db then InitDB() end
         RestoreBoss()
-        if currentRaidId and db.raids[currentRaidId] then
-            UpgradeSessionZone(db.raids[currentRaidId])
-        elseif db.currentRaidId and db.raids[db.currentRaidId] then
-            UpgradeSessionZone(db.raids[db.currentRaidId])
+        if currentRaidId and (not db.raids[currentRaidId] or not OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName())) then
+            currentRaidId = nil
+        end
+        characterFilter = nil
+        selectedRaidId = nil
+        local activeId = ActiveSessionId()
+        if activeId then
+            UpgradeSessionZone(db.raids[activeId])
         end
         CheckGroupState()
         ApplyAutoSpec(true)
@@ -2247,8 +2363,8 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
     elseif event == "ZONE_CHANGED_NEW_AREA" then
         if not db then InitDB() end
         OnBossZoneChanged()
-        local id = currentRaidId or db.currentRaidId
-        if id and db.raids[id] then
+        local id = currentRaidId or ActiveSessionId()
+        if id and db.raids[id] and OwnerMatchesPlayer(db.raids[id], PlayerName()) then
             UpgradeSessionZone(db.raids[id])
         end
         if mainFrame and mainFrame:IsShown() and RefreshUI then
@@ -2263,7 +2379,9 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         StartSpecRetry()
     elseif event == "PLAYER_LOGOUT" then
         if db then
-            db.currentRaidId = currentRaidId or db.currentRaidId
+            if currentRaidId and db.raids[currentRaidId] and OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName()) then
+                SetActiveSession(currentRaidId)
+            end
         end
     end
 end)
@@ -2328,7 +2446,7 @@ end
 function GokoxLootHistory_RaidOptions()
     local options = {}
     for _, raid in ipairs(SortedRaids()) do
-        if RaidMatchesCharacter(raid) then
+        if RaidShownForFilter(raid) then
             table.insert(options, {
                 id = raid.id,
                 zone = DisplayZone(raid),
@@ -2350,7 +2468,7 @@ function GokoxLootHistory_VisibleWinners()
     EnsureCharacterFilter()
     EnsureSelectedRaid()
     local raid = selectedRaidId and db.raids[selectedRaidId]
-    if not raid or not RaidMatchesCharacter(raid) then return winners end
+    if not raid or not RaidShownForFilter(raid) then return winners end
     local class, spec = GetFilterClassSpec()
     for _, entry in ipairs(raid.loot or {}) do
         if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then

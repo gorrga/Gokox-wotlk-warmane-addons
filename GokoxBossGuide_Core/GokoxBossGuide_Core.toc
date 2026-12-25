@@ -1,0 +1,14 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r Boss Guide Core
+## Notes: Load-on-demand ICC / Ruby Sanctum boss guide data, UI, and DBM bridge.
+## Author: Gokox
+## Version: 1.0
+## LoadOnDemand: 1
+## Dependencies: GokoxBossGuide
+## OptionalDeps: DBM-Core
+
+Core.lua
+Data_ICC.lua
+Data_RS.lua
+DBMBridge.lua
+UI.lua

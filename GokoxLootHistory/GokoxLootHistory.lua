@@ -1,5 +1,5 @@
 --[[
-  Gokox Loot History 1.9  –  WoW 3.3.5a (WotLK / Warmane)
+  Gokox Loot History 2.0  –  WoW 3.3.5a (WotLK / Warmane)
   Records epic and legendary loot while in a party or raid.
   Uses GBT_BIS from GokoxBiSTracker when that addon is loaded.
   History is kept in SavedVariables and stays viewable after leaving the group.
@@ -7,7 +7,7 @@
 ]]
 
 local ADDON = "GokoxLootHistory"
-local VERSION = "1.9"
+local VERSION = "2.0"
 local FILTER_ALL = "ALL"
 local db
 local isActive = false
@@ -132,19 +132,72 @@ local function IsRecordableQuality(link, itemId)
     return false, quality
 end
 
+local CURRENCY_IDS = {
+    [49426] = true, -- Emblem of Frost
+    [47241] = true, -- Emblem of Triumph
+    [45624] = true, -- Emblem of Conquest
+    [40753] = true, -- Emblem of Valor
+    [40752] = true, -- Emblem of Heroism
+    [29434] = true, -- Badge of Justice
+    [43228] = true, -- Stone Keeper's Shard
+}
+
+local function ItemNameFromLink(link)
+    if not link then return nil end
+    return link:match("%[(.-)%]")
+end
+
+local function IsCurrencyItem(itemId, link)
+    if itemId and CURRENCY_IDS[itemId] then
+        return true
+    end
+    local name = ItemNameFromLink(link)
+    if (not name or name == "") and itemId and GetItemInfo then
+        name = GetItemInfo(itemId)
+    end
+    if name and (name:find("^Emblem of ") or name:find("^Badge of ")) then
+        return true
+    end
+    return false
+end
+
+local itemScanTip
+
+local function CacheItemLink(link)
+    if not link or not CreateFrame then return end
+    if not itemScanTip then
+        itemScanTip = CreateFrame("GameTooltip", "GokoxLootHistoryScanTip", nil, "GameTooltipTemplate")
+    end
+    itemScanTip:SetOwner(UIParent or itemScanTip, "ANCHOR_NONE")
+    if itemScanTip.SetHyperlink then
+        itemScanTip:SetHyperlink(link)
+    end
+    itemScanTip:Hide()
+end
+
 local function ItemTexture(itemId, link)
     if itemId and GetItemIcon then
         local tex = GetItemIcon(itemId)
-        if tex then return tex end
+        if tex and tex ~= "" then return tex end
     end
     if GetItemInfo then
         local query = link or itemId
         if query then
             local _, _, _, _, _, _, _, _, _, tex = GetItemInfo(query)
-            if tex then return tex end
+            if tex and tex ~= "" then return tex end
         end
     end
+    if link then CacheItemLink(link) end
     return "Interface\\Icons\\INV_Misc_QuestionMark"
+end
+
+local function ShortTime(stamp)
+    stamp = tostring(stamp or "")
+    local d, m, hm = stamp:match("^(%d+)/(%d+)/%d+%s+(%d+:%d+)")
+    if d and m and hm then
+        return d .. "/" .. m .. " " .. hm
+    end
+    return stamp
 end
 
 -- ============================================================
@@ -513,7 +566,9 @@ local function InitDB()
     if not db.nextRaidId then db.nextRaidId = 1 end
     if not db.options then db.options = { autoTrack = true, showMinimap = true } end
     if db.options.autoTrack == nil then db.options.autoTrack = true end
+    if not db.colWidths then db.colWidths = {} end
     NormalizeRaids()
+    if LoadColWidths then LoadColWidths() end
     if db.currentRaidId then
         db.currentRaidId = tonumber(db.currentRaidId)
         if not db.raids[db.currentRaidId] then
@@ -547,7 +602,7 @@ local function GetSavedCharacters()
     for _, r in pairs(db.raids) do
         for _, e in ipairs(r.loot or {}) do
             local w = e.winner or "Unknown"
-            if not seen[w] then
+            if not IsCurrencyItem(e.id, e.link) and not seen[w] then
                 seen[w] = true
                 table.insert(names, w)
             end
@@ -561,7 +616,7 @@ local function CharacterHasLoot(name)
     if not name or not db or not db.raids then return false end
     for _, r in pairs(db.raids) do
         for _, e in ipairs(r.loot or {}) do
-            if e.winner == name then return true end
+            if e.winner == name and not IsCurrencyItem(e.id, e.link) then return true end
         end
     end
     return false
@@ -640,7 +695,7 @@ local function RaidDropCount(raid)
     local n = 0
     if not raid or not raid.loot then return 0 end
     for _, e in ipairs(raid.loot) do
-        if EntryMatchesCharacter(e) then n = n + 1 end
+        if EntryMatchesCharacter(e) and not IsCurrencyItem(e.id, e.link) then n = n + 1 end
     end
     return n
 end
@@ -653,7 +708,7 @@ function GokoxLootHistory_CountVisible()
     local n = 0
     local function consider(r)
         for _, entry in ipairs(r.loot or {}) do
-            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) then
+            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) and not IsCurrencyItem(entry.id, entry.link) then
                 n = n + 1
             end
         end
@@ -673,6 +728,10 @@ end
 function GokoxLootHistory_GetCharacterFilter()
     EnsureCharacterFilter()
     return characterFilter
+end
+
+function GokoxLootHistory_EmptyStateShown()
+    return lootList and lootList.emptyText and lootList.emptyText:IsShown() and true or false
 end
 
 -- ============================================================
@@ -841,6 +900,10 @@ function GokoxLootHistory_OnChatLoot(msg)
         Debug("filtered quality " .. tostring(quality) .. " for item " .. tostring(itemId))
         return false
     end
+    if IsCurrencyItem(itemId, link) then
+        Debug("filtered currency item " .. tostring(itemId))
+        return false
+    end
 
     AddLootEntry(winner, link, itemId, quality, false)
     if mainFrame and mainFrame:IsShown() and RefreshUI then
@@ -900,9 +963,99 @@ end
 -- ============================================================
 -- UI helpers
 -- ============================================================
-local COL_TIME, COL_WINNER, COL_ICON, COL_ITEM = 8, 92, 214, 238
-local COL_STATUS, COL_BOSS = 620, 700
 local ROW_H = 24
+local DEFAULT_COL_WIDTHS = { time = 92, winner = 118, item = 340, status = 72, boss = 190 }
+local COL_MIN = { time = 72, winner = 72, item = 140, status = 52, boss = 100 }
+local COL_MAX = { time = 150, winner = 220, item = 620, status = 120, boss = 340 }
+local COL_ORDER = { "time", "winner", "item", "status", "boss" }
+local colWidths = {
+    time = 92, winner = 118, item = 340, status = 72, boss = 190,
+}
+
+function LoadColWidths()
+    for _, key in ipairs(COL_ORDER) do
+        local w = db and db.colWidths and tonumber(db.colWidths[key]) or DEFAULT_COL_WIDTHS[key]
+        if w < COL_MIN[key] then w = COL_MIN[key] end
+        if w > COL_MAX[key] then w = COL_MAX[key] end
+        colWidths[key] = math.floor(w + 0.5)
+    end
+end
+
+local function SaveColWidths()
+    if not db then return end
+    db.colWidths = db.colWidths or {}
+    for _, key in ipairs(COL_ORDER) do
+        db.colWidths[key] = colWidths[key]
+    end
+end
+
+local function ResetColWidths()
+    for _, key in ipairs(COL_ORDER) do
+        colWidths[key] = DEFAULT_COL_WIDTHS[key]
+    end
+    SaveColWidths()
+end
+
+local function ClampColWidth(key, w)
+    w = tonumber(w) or DEFAULT_COL_WIDTHS[key]
+    if w < COL_MIN[key] then w = COL_MIN[key] end
+    if w > COL_MAX[key] then w = COL_MAX[key] end
+    return math.floor(w + 0.5)
+end
+
+local function ColumnLayout()
+    local w = {
+        time = colWidths.time,
+        winner = colWidths.winner,
+        item = colWidths.item,
+        status = colWidths.status,
+        boss = colWidths.boss,
+    }
+    local function total()
+        return 8 + w.time + w.winner + 22 + w.item + w.status + w.boss
+    end
+    if lootList and lootList.GetWidth then
+        local avail = (lootList:GetWidth() or 900) - 12
+        local overflow = total() - avail
+        if overflow > 0 then
+            local shrink = math.min(overflow, math.max(0, w.item - COL_MIN.item))
+            w.item = w.item - shrink
+            overflow = overflow - shrink
+        end
+        if overflow > 0 then
+            w.boss = math.max(COL_MIN.boss, w.boss - overflow)
+        end
+    end
+    local x = { w = w }
+    x.time = 8
+    x.winner = x.time + w.time
+    x.icon = x.winner + w.winner
+    x.item = x.icon + 22
+    x.status = x.item + w.item
+    x.boss = x.status + w.status
+    x.right = x.boss + w.boss
+    return x
+end
+
+local function FitColumnsToList()
+    -- Layout is computed live in ColumnLayout so saved widths stay intact.
+end
+
+function GokoxLootHistory_SetColWidth(key, w)
+    if not DEFAULT_COL_WIDTHS[key] then return end
+    colWidths[key] = ClampColWidth(key, w)
+    SaveColWidths()
+    return colWidths[key]
+end
+
+function GokoxLootHistory_GetColWidth(key)
+    return colWidths[key]
+end
+
+function GokoxLootHistory_ResetCols()
+    ResetColWidths()
+    if RefreshUI then RefreshUI() end
+end
 
 local function Hex(r, g, b)
     return r, g, b
@@ -1058,7 +1211,7 @@ function RefreshUI()
     local raid = selectedRaidId and db.raids[selectedRaidId]
     if raid and raid.loot then
         for _, entry in ipairs(raid.loot) do
-            if EntryMatchesCharacter(entry) then
+            if EntryMatchesCharacter(entry) and not IsCurrencyItem(entry.id, entry.link) then
                 lootCount = lootCount + 1
                 local st = SpecStatusForItem(entry.id, class, spec)
                 if st == "BiS" then bisMatches = bisMatches + 1
@@ -1068,7 +1221,7 @@ function RefreshUI()
     else
         for _, r in pairs(db.raids) do
             for _, entry in ipairs(r.loot or {}) do
-                if EntryMatchesCharacter(entry) then
+                if EntryMatchesCharacter(entry) and not IsCurrencyItem(entry.id, entry.link) then
                     lootCount = lootCount + 1
                 end
             end
@@ -1100,12 +1253,16 @@ function RefreshUI()
         end
     end
 
+    FitColumnsToList()
+    local layout = ColumnLayout()
+    if mainFrame.LayoutHeader then mainFrame.LayoutHeader(layout) end
+
     ClearChildren(lootList.scrollChild)
     local y = 0
     local shown = 0
     if raid and raid.loot then
         for i, entry in ipairs(raid.loot) do
-            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) then
+            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) and not IsCurrencyItem(entry.id, entry.link) then
                 shown = shown + 1
                 local row = CreateRow(lootList.scrollChild, ROW_H)
                 row:SetPoint("TOPLEFT", 0, -y)
@@ -1125,48 +1282,47 @@ function RefreshUI()
                 hover:SetTexture(0.22, 0.55, 0.48, 0.16)
 
                 local timeFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                timeFs:SetPoint("LEFT", COL_TIME, 0)
-                timeFs:SetWidth(78)
+                timeFs:SetPoint("LEFT", layout.time, 0)
+                timeFs:SetWidth(math.max(layout.w.time - 8, 40))
                 timeFs:SetJustifyH("LEFT")
-                timeFs:SetText("|cffc5cdd8" .. (entry.time or "") .. "|r")
+                timeFs:SetText("|cffc5cdd8" .. ShortTime(entry.time) .. "|r")
 
                 local winFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                winFs:SetPoint("LEFT", COL_WINNER, 0)
-                winFs:SetWidth(112)
+                winFs:SetPoint("LEFT", layout.winner, 0)
+                winFs:SetWidth(math.max(layout.w.winner - 8, 40))
                 winFs:SetJustifyH("LEFT")
                 winFs:SetText(ColoredName(entry.winner, entry.class))
 
-                local icon = row:CreateTexture(nil, "ARTWORK")
-                icon:SetSize(18, 18)
-                icon:SetPoint("LEFT", COL_ICON, 0)
-                icon:SetTexture(ItemTexture(entry.id, entry.link))
-                local border = row:CreateTexture(nil, "OVERLAY")
-                border:SetPoint("TOPLEFT", icon, "TOPLEFT", -1, 1)
-                border:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", 1, -1)
+                local border = row:CreateTexture(nil, "ARTWORK")
+                border:SetSize(20, 20)
+                border:SetPoint("LEFT", layout.icon, 0)
                 border:SetTexture(0, 0, 0, 0.95)
-                icon:SetDrawLayer("OVERLAY")
+                local icon = row:CreateTexture(nil, "OVERLAY")
+                icon:SetSize(18, 18)
+                icon:SetPoint("CENTER", border, "CENTER", 0, 0)
+                icon:SetTexture(ItemTexture(entry.id, entry.link))
 
                 local itemFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                itemFs:SetPoint("LEFT", COL_ITEM, 0)
-                itemFs:SetPoint("RIGHT", row, "RIGHT", -250, 0)
+                itemFs:SetPoint("LEFT", layout.item, 0)
+                itemFs:SetWidth(math.max(layout.w.item - 8, 40))
                 itemFs:SetJustifyH("LEFT")
                 itemFs:SetText(entry.link or ("item:" .. tostring(entry.id or "?")))
 
                 local st = ClassStatusForItem(entry.id, class, spec)
                 if st == "BiS" then
                     local pill = MakePill(row, "|cff7ddea8BiS|r", 0.28, 0.72, 0.52)
-                    pill:SetPoint("LEFT", row, "LEFT", COL_STATUS, 0)
+                    pill:SetPoint("LEFT", row, "LEFT", layout.status, 0)
                 elseif st == "ALT" then
                     local pill = MakePill(row, "|cff8ec4eaALT|r", 0.32, 0.55, 0.78)
-                    pill:SetPoint("LEFT", row, "LEFT", COL_STATUS, 0)
+                    pill:SetPoint("LEFT", row, "LEFT", layout.status, 0)
                 elseif st == "N" then
                     local pill = MakePill(row, "|cffe0c56eN|r", 0.72, 0.62, 0.28)
-                    pill:SetPoint("LEFT", row, "LEFT", COL_STATUS, 0)
+                    pill:SetPoint("LEFT", row, "LEFT", layout.status, 0)
                 end
 
                 local bossFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-                bossFs:SetPoint("LEFT", COL_BOSS, 0)
-                bossFs:SetPoint("RIGHT", -10, 0)
+                bossFs:SetPoint("LEFT", layout.boss, 0)
+                bossFs:SetWidth(math.max(layout.w.boss - 12, 40))
                 bossFs:SetJustifyH("LEFT")
                 local boss = entry.boss or "Unknown"
                 local zone = entry.zone or raid.zone or ""
@@ -1206,10 +1362,14 @@ function RefreshUI()
         end
     end
 
+    if lootList.emptyText then
+        if shown == 0 then
+            lootList.emptyText:Show()
+        else
+            lootList.emptyText:Hide()
+        end
+    end
     if shown == 0 then
-        local empty = lootList.scrollChild:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        empty:SetPoint("TOPLEFT", 10, -12)
-        empty:SetText("|cff8b93a3No loot matches this character / raid / status filter.|r")
         y = 32
     end
 
@@ -1324,11 +1484,11 @@ local function CreateMainFrame()
     if not db then InitDB() end
 
     mainFrame = CreateFrame("Frame", "GokoxLootHistoryFrame", UIParent)
-    mainFrame:SetSize(db.options.width or 980, db.options.height or 580)
+    mainFrame:SetSize(math.max(db.options.width or 1000, 900), db.options.height or 580)
     mainFrame:SetPoint("CENTER")
     mainFrame:SetMovable(true)
     mainFrame:SetResizable(true)
-    if mainFrame.SetMinResize then mainFrame:SetMinResize(820, 460) end
+    if mainFrame.SetMinResize then mainFrame:SetMinResize(900, 460) end
     if mainFrame.SetClampedToScreen then mainFrame:SetClampedToScreen(true) end
     mainFrame:EnableMouse(true)
     mainFrame:RegisterForDrag("LeftButton")
@@ -1346,7 +1506,7 @@ local function CreateMainFrame()
     local headerBand = CreateFrame("Frame", nil, mainFrame)
     headerBand:SetPoint("TOPLEFT", 8, -8)
     headerBand:SetPoint("TOPRIGHT", -8, -8)
-    headerBand:SetHeight(52)
+    headerBand:SetHeight(56)
     Paint(headerBand, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.9)
 
     local kicker = headerBand:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -1358,8 +1518,8 @@ local function CreateMainFrame()
     mainFrame.specText = specText
 
     local statusPill = CreateFrame("Frame", nil, headerBand)
-    statusPill:SetSize(118, 18)
-    statusPill:SetPoint("LEFT", specText, "RIGHT", 12, 0)
+    statusPill:SetSize(124, 20)
+    statusPill:SetPoint("LEFT", specText, "RIGHT", 12, -1)
     Paint(statusPill, 0.09, 0.11, 0.15, 0.95, 0.35, 0.78, 0.62, 0.9)
     local statusText = statusPill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     statusText:SetPoint("CENTER", 0, 0)
@@ -1445,7 +1605,7 @@ local function CreateMainFrame()
     charLabel:SetPoint("TOPLEFT", 10, -124)
     charLabel:SetText("CHARACTER")
 
-    charDrop = MakeDropButton(mainFrame, 220, "All Characters")
+    charDrop = MakeDropButton(mainFrame, 200, "All Characters")
     charDrop:SetPoint("TOPLEFT", 10, -138)
     charDrop:SetScript("OnClick", function(self)
         local items = {
@@ -1468,7 +1628,7 @@ local function CreateMainFrame()
     raidLabel:SetPoint("LEFT", charLabel, "RIGHT", 150, 0)
     raidLabel:SetText("RAID")
 
-    raidDrop = MakeDropButton(mainFrame, 320, "Select Raid")
+    raidDrop = MakeDropButton(mainFrame, 250, "Select Raid")
     raidDrop:SetPoint("LEFT", charDrop, "RIGHT", 8, 0)
     raidDrop:SetScript("OnClick", function(self)
         local items = {}
@@ -1503,8 +1663,15 @@ local function CreateMainFrame()
     mainFrame.filterPills.bisalt = pillBisAlt
     mainFrame.filterPills.bis = pillBis
 
-    local clearBtn = MakeSlateButton(mainFrame, "Shift-Click Clear", 118)
-    clearBtn:SetPoint("LEFT", pillBis, "RIGHT", 8, 0)
+    local clearBtn = MakeSlateButton(mainFrame, "Clear", 64)
+    clearBtn:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -12, -138)
+    pillBis:ClearAllPoints()
+    pillBis:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
+    pillBisAlt:ClearAllPoints()
+    pillBisAlt:SetPoint("RIGHT", pillBis, "LEFT", -6, 0)
+    pillAll:ClearAllPoints()
+    pillAll:SetPoint("RIGHT", pillBisAlt, "LEFT", -6, 0)
+    raidDrop:SetPoint("RIGHT", pillAll, "LEFT", -8, 0)
     clearBtn:SetScript("OnClick", function()
         if not (IsShiftKeyDown and IsShiftKeyDown()) then
             Print("Shift-click Clear to delete the selected raid.")
@@ -1537,42 +1704,142 @@ local function CreateMainFrame()
     -- Column headers
     local header = CreateFrame("Frame", nil, mainFrame)
     header:SetPoint("TOPLEFT", 10, -170)
-    header:SetPoint("TOPRIGHT", -28, -170)
+    header:SetPoint("TOPRIGHT", -36, -170)
     header:SetHeight(20)
     Paint(header, 0.11, 0.12, 0.16, 0.96, 0.22, 0.25, 0.32, 0.7)
-    local function HeaderText(x, text, width)
+    mainFrame.header = header
+    mainFrame.headerLabels = {}
+    local function HeaderText(key, text)
         local fs = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-        fs:SetPoint("LEFT", x, 0)
-        if width then fs:SetWidth(width) end
         fs:SetJustifyH("LEFT")
         fs:SetText("|cffe0b45a" .. text .. "|r")
+        mainFrame.headerLabels[key] = fs
         return fs
     end
-    HeaderText(COL_TIME, "Time", 78)
-    HeaderText(COL_WINNER, "Winner", 112)
-    HeaderText(COL_ITEM, "Item")
-    HeaderText(COL_STATUS, "Status", 70)
-    HeaderText(COL_BOSS, "Boss / Zone", 180)
+    HeaderText("time", "Time")
+    HeaderText("winner", "Winner")
+    HeaderText("item", "Item")
+    HeaderText("status", "Status")
+    HeaderText("boss", "Boss / Zone")
+
+    local resizeKeys = { "time", "winner", "item", "status" }
+    mainFrame.resizeHandles = {}
+    for _, key in ipairs(resizeKeys) do
+        local handle = CreateFrame("Button", nil, header)
+        handle:SetWidth(7)
+        handle:SetHeight(20)
+        handle:EnableMouse(true)
+        handle:RegisterForClicks("LeftButtonUp")
+        local grip = handle:CreateTexture(nil, "OVERLAY")
+        grip:SetPoint("TOP", 0, 0)
+        grip:SetPoint("BOTTOM", 0, 0)
+        grip:SetWidth(1)
+        grip:SetTexture(0.85, 0.72, 0.38, 0.55)
+        handle.key = key
+        handle:SetScript("OnMouseDown", function(self)
+            self.dragging = true
+            local scale = 1
+            if UIParent and UIParent.GetEffectiveScale then
+                scale = UIParent:GetEffectiveScale() or 1
+            end
+            self.startX = (GetCursorPosition() or 0) / scale
+            self.startW = colWidths[self.key]
+        end)
+        handle:SetScript("OnUpdate", function(self)
+            if not self.dragging then return end
+            local scale = 1
+            if UIParent and UIParent.GetEffectiveScale then
+                scale = UIParent:GetEffectiveScale() or 1
+            end
+            local x = (GetCursorPosition() or 0) / scale
+            colWidths[self.key] = ClampColWidth(self.key, self.startW + (x - self.startX))
+            SaveColWidths()
+            RefreshUI()
+        end)
+        handle:SetScript("OnMouseUp", function(self)
+            self.dragging = false
+            SaveColWidths()
+        end)
+        handle:SetScript("OnClick", function(self)
+            local now = GetTime and GetTime() or 0
+            if self.lastClick and (now - self.lastClick) < 0.35 then
+                ResetColWidths()
+                RefreshUI()
+            end
+            self.lastClick = now
+        end)
+        handle:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:AddLine("Drag to resize column")
+            GameTooltip:AddLine("Double-click to reset columns")
+            GameTooltip:Show()
+        end)
+        handle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+        mainFrame.resizeHandles[key] = handle
+    end
+
+    mainFrame.LayoutHeader = function(layout)
+        local labels = mainFrame.headerLabels
+        if not labels then return end
+        labels.time:ClearAllPoints()
+        labels.time:SetPoint("LEFT", layout.time, 0)
+        labels.time:SetWidth(layout.w.time - 6)
+        labels.winner:ClearAllPoints()
+        labels.winner:SetPoint("LEFT", layout.winner, 0)
+        labels.winner:SetWidth(layout.w.winner - 6)
+        labels.item:ClearAllPoints()
+        labels.item:SetPoint("LEFT", layout.item, 0)
+        labels.item:SetWidth(layout.w.item - 6)
+        labels.status:ClearAllPoints()
+        labels.status:SetPoint("LEFT", layout.status, 0)
+        labels.status:SetWidth(layout.w.status - 4)
+        labels.boss:ClearAllPoints()
+        labels.boss:SetPoint("LEFT", layout.boss, 0)
+        labels.boss:SetWidth(layout.w.boss - 8)
+        local hx = {
+            time = layout.winner,
+            winner = layout.icon,
+            item = layout.status,
+            status = layout.boss,
+        }
+        for key, handle in pairs(mainFrame.resizeHandles) do
+            handle:ClearAllPoints()
+            handle:SetPoint("LEFT", header, "LEFT", hx[key] - 3, 0)
+        end
+    end
 
     lootList = CreateFrame("ScrollFrame", "GLH_LootList", mainFrame, "UIPanelScrollFrameTemplate")
     lootList:SetPoint("TOPLEFT", 10, -192)
-    lootList:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -28, 36)
+    lootList:SetPoint("BOTTOMRIGHT", mainFrame, "BOTTOMRIGHT", -36, 36)
     Paint(lootList, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
     lootList.scrollChild = CreateFrame("Frame", nil, lootList)
     lootList.scrollChild:SetSize(900, 1)
     lootList:SetScrollChild(lootList.scrollChild)
 
-    local function Divider(parent, x)
-        local d = parent:CreateTexture(nil, "ARTWORK")
-        d:SetPoint("TOPLEFT", x, 0)
-        d:SetPoint("BOTTOMLEFT", x, 0)
+    lootList.emptyText = lootList:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    lootList.emptyText:SetPoint("TOPLEFT", 10, -12)
+    lootList.emptyText:SetText("|cff8b93a3No loot matches this character / raid / status filter.|r")
+    lootList.emptyText:Hide()
+
+    mainFrame.dividers = {}
+    local function Divider()
+        local d = lootList:CreateTexture(nil, "ARTWORK")
         d:SetWidth(1)
         d:SetTexture(1, 1, 1, 0.06)
+        table.insert(mainFrame.dividers, d)
+        return d
     end
-    Divider(lootList, 86)
-    Divider(lootList, 208)
-    Divider(lootList, 612)
-    Divider(lootList, 692)
+    Divider(); Divider(); Divider(); Divider()
+    local oldLayoutHeader = mainFrame.LayoutHeader
+    mainFrame.LayoutHeader = function(layout)
+        oldLayoutHeader(layout)
+        local xs = { layout.winner, layout.icon, layout.status, layout.boss }
+        for i, d in ipairs(mainFrame.dividers) do
+            d:ClearAllPoints()
+            d:SetPoint("TOPLEFT", lootList, "TOPLEFT", xs[i], 0)
+            d:SetPoint("BOTTOMLEFT", lootList, "BOTTOMLEFT", xs[i], 0)
+        end
+    end
 
     local footer = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     footer:SetPoint("BOTTOMLEFT", 12, 12)
@@ -1760,6 +2027,11 @@ SlashCmdList["GOKOXLOOTHISTORY"] = function(msg)
         Print("/glh test - inject a sample epic (check /reload persistence)")
         Print("/glh clear - remove test entries")
         Print("/glh debug - toggle debug messages")
+        Print("/glh resetcols - restore default column widths")
+    elseif msg == "resetcols" then
+        ResetColWidths()
+        Print("Column widths reset.")
+        if mainFrame and mainFrame:IsShown() then RefreshUI() end
     else
         ToggleUI()
     end

@@ -21,7 +21,7 @@ BiS gear tracker for **ICC 25H**, **Ruby Sanctum 25H**, and **ToGC 25**. Shows a
 - `/gbis auto` — toggle the panel on Inspect
 - `/gbis char` — toggle the panel on Character (C)
 
-### GokoxLootHistory (v1.9)
+### GokoxLootHistory (v2.0)
 
 Raid and party loot history tracker. Records epic and legendary loot while you are in a group, with BiS/ALT tagging from `GokoxBiSTracker` when that addon is loaded.
 
@@ -29,7 +29,9 @@ Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` e
 
 **Features**
 - Raid/party loot history for epic and legendary items
+- Emblems, badges, and other currencies are ignored
 - History stays saved and viewable after you leave the group
+- Resizable Excel-style columns
 - BiS / ALT tagging using GokoxBiSTracker data
 - Character filter (`All Characters`, `This Character`, saved alts) and Raid filter
 - Quick filters: All, BiS / ALT, BiS Only
@@ -43,6 +45,7 @@ Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` e
 - `/glh test` — inject a sample epic so you can check `/reload` persistence
 - `/glh clear` — remove test entries
 - `/glh debug` — toggle debug messages
+- `/glh resetcols` — restore default column widths
 
 ## Installation (WotLK 3.3.5a)
 

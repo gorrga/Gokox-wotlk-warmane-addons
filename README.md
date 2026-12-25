@@ -21,7 +21,7 @@ BiS gear tracker for **ICC 25H**, **Ruby Sanctum 25H**, and **ToGC 25**. Shows a
 - `/gbis auto` — toggle the panel on Inspect
 - `/gbis char` — toggle the panel on Character (C)
 
-### GokoxLootHistory (v2.0)
+### GokoxLootHistory (v2.1)
 
 Raid and party loot history tracker. Records epic and legendary loot while you are in a group, with BiS/ALT tagging from `GokoxBiSTracker` when that addon is loaded.
 
@@ -33,9 +33,12 @@ Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` e
 - History stays saved and viewable after you leave the group
 - Resizable Excel-style columns
 - BiS / ALT tagging using GokoxBiSTracker data
-- Character filter (`All Characters`, `This Character`, saved alts) and Raid filter
+- Character filter lists only your played characters; a selected raid still shows every winner
+- Raid filter
 - Quick filters: All, BiS / ALT, BiS Only
 - Automatic spec detection on login and dual-spec swap
+- BiS / ALT badges use the selected character's spec, or your current spec for All Characters
+- Raid names upgrade from a city hub to the instance, and boss names stay attached for later loot from the same kill
 - Item icons, hover tooltips, Shift-click chat links, right-click announce
 - Minimap button
 

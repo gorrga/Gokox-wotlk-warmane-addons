@@ -1,5 +1,5 @@
 --[[
-  Gokox Loot History 2.0  –  WoW 3.3.5a (WotLK / Warmane)
+  Gokox Loot History 2.1  –  WoW 3.3.5a (WotLK / Warmane)
   Records epic and legendary loot while in a party or raid.
   Uses GBT_BIS from GokoxBiSTracker when that addon is loaded.
   History is kept in SavedVariables and stays viewable after leaving the group.
@@ -7,18 +7,24 @@
 ]]
 
 local ADDON = "GokoxLootHistory"
-local VERSION = "2.0"
+local VERSION = "2.1"
 local FILTER_ALL = "ALL"
 local db
 local isActive = false
 local currentRaidId = nil
 local lastBoss = nil
+local lastBossAt = 0
+local lastBossZone = nil
+local BOSS_STICKY_SEC = 10 * 60
 local debugMode = false
 local playerClassCache = {}
 
 local mainFrame, lootList, charDrop, raidDrop
 local selectedRaidId, selectedLootIdx
-local characterFilter -- "ALL" or a character name
+local characterFilter -- "ALL" or a played character name
+local StampSessionOwner, DisplayZone, RememberPlayerProfile
+local SessionOwner, EnsureCharacterFilter, RaidMatchesCharacter, EntryVisible
+local CurrentBossName
 local statusFilter = "all" -- all | bisalt | bis
 local minimapBtn
 
@@ -66,10 +72,36 @@ local function NowStamp()
     return time and time() or 0
 end
 
+local CITY_ZONES = {
+    ["Dalaran"] = true,
+    ["Shattrath City"] = true,
+    ["Orgrimmar"] = true,
+    ["Stormwind City"] = true,
+    ["Stormwind"] = true,
+    ["Ironforge"] = true,
+    ["Undercity"] = true,
+    ["Thunder Bluff"] = true,
+    ["Silvermoon City"] = true,
+    ["The Exodar"] = true,
+    ["Exodar"] = true,
+}
+
 local function GetZone()
     local zone = (GetRealZoneText and GetRealZoneText()) or (GetZoneText and GetZoneText()) or "Unknown"
     if zone == "" then zone = "Unknown" end
     return zone
+end
+
+local function IsPlaceholderZone(zone)
+    return (not zone) or zone == "" or zone == "Unknown" or CITY_ZONES[zone] == true
+end
+
+local function InRealInstance()
+    if IsInInstance then
+        local inside = IsInInstance()
+        if inside then return true end
+    end
+    return not IsPlaceholderZone(GetZone())
 end
 
 local function PlayerName()
@@ -506,6 +538,25 @@ local function GetDisplayClassSpec()
     return class, spec
 end
 
+local function GetFilterClassSpec()
+    EnsureCharacterFilter()
+    if not characterFilter or characterFilter == FILTER_ALL or characterFilter == PlayerName() then
+        return GetDisplayClassSpec()
+    end
+    local profile = db and db.characters and db.characters[characterFilter]
+    if profile and profile.class and profile.spec then
+        return profile.class, profile.spec
+    end
+    if db and db.raids then
+        for _, raid in pairs(db.raids) do
+            if SessionOwner(raid) == characterFilter and raid.class and raid.spec then
+                return raid.class, raid.spec
+            end
+        end
+    end
+    return GetDisplayClassSpec()
+end
+
 local specRetry = { pending = false, elapsed = 0, tries = 0 }
 
 local function ApplyAutoSpec(forceRefresh)
@@ -538,6 +589,12 @@ local function NormalizeRaids()
             if id then
                 r.id = id
                 r.loot = r.loot or {}
+                if not (r.recordedBy or r.toon or r.playerKey) then
+                    StampSessionOwner(r, PlayerName())
+                else
+                    StampSessionOwner(r, r.recordedBy or r.toon or r.playerKey)
+                end
+                DisplayZone(r)
                 normalized[id] = r
                 if id > maxId then maxId = id end
             end
@@ -567,7 +624,9 @@ local function InitDB()
     if not db.options then db.options = { autoTrack = true, showMinimap = true } end
     if db.options.autoTrack == nil then db.options.autoTrack = true end
     if not db.colWidths then db.colWidths = {} end
+    if not db.characters then db.characters = {} end
     NormalizeRaids()
+    RememberPlayerProfile(nil)
     if LoadColWidths then LoadColWidths() end
     if db.currentRaidId then
         db.currentRaidId = tonumber(db.currentRaidId)
@@ -596,48 +655,94 @@ local function CountRaids()
     return n
 end
 
-local function GetSavedCharacters()
+function SessionOwner(raid)
+    if not raid then return PlayerName() end
+    local owner = raid.recordedBy or raid.toon or raid.playerKey
+    if owner and owner ~= "" then return owner end
+    StampSessionOwner(raid, PlayerName())
+    return raid.recordedBy
+end
+
+function StampSessionOwner(raid, name)
+    if not raid then return end
+    name = name or SessionOwner(raid)
+    raid.recordedBy = name
+    raid.toon = name
+    raid.playerKey = name
+end
+
+function RememberPlayerProfile(raid)
+    if not db then return end
+    local name = PlayerName()
+    local class = GetCurrentClass()
+    local spec = GetAutoSpec()
+    if (not spec or spec == "") and db.options then
+        spec = db.options.lastAutoSpec
+    end
+    db.characters = db.characters or {}
+    db.characters[name] = db.characters[name] or {}
+    if class then db.characters[name].class = class end
+    if spec and spec ~= "?" then db.characters[name].spec = spec end
+    if raid then
+        StampSessionOwner(raid, name)
+        if class then raid.class = class end
+        if spec and spec ~= "?" then raid.spec = spec end
+    end
+end
+
+local function GetPlayedCharacters()
     local names, seen = {}, {}
-    if not db or not db.raids then return names end
-    for _, r in pairs(db.raids) do
-        for _, e in ipairs(r.loot or {}) do
-            local w = e.winner or "Unknown"
-            if not IsCurrencyItem(e.id, e.link) and not seen[w] then
-                seen[w] = true
-                table.insert(names, w)
+    local me = PlayerName()
+    seen[me] = true
+    table.insert(names, me)
+    if db and db.raids then
+        local extras = {}
+        for _, r in pairs(db.raids) do
+            local owner = SessionOwner(r)
+            if owner and owner ~= "" and not seen[owner] then
+                seen[owner] = true
+                table.insert(extras, owner)
             end
         end
+        table.sort(extras)
+        for _, name in ipairs(extras) do
+            table.insert(names, name)
+        end
     end
-    table.sort(names)
     return names
 end
 
-local function CharacterHasLoot(name)
-    if not name or not db or not db.raids then return false end
-    for _, r in pairs(db.raids) do
-        for _, e in ipairs(r.loot or {}) do
-            if e.winner == name and not IsCurrencyItem(e.id, e.link) then return true end
-        end
+local function IsPlayedCharacter(name)
+    if not name or name == "" then return false end
+    if name == PlayerName() then return true end
+    for _, played in ipairs(GetPlayedCharacters()) do
+        if played == name then return true end
     end
     return false
 end
 
-local function EnsureCharacterFilter()
-    if characterFilter then return end
-    if db and db.options and db.options.characterFilter then
-        characterFilter = db.options.characterFilter
+function EnsureCharacterFilter()
+    if characterFilter then
+        if characterFilter ~= FILTER_ALL and not IsPlayedCharacter(characterFilter) then
+            characterFilter = FILTER_ALL
+        end
         return
     end
-    -- Smart default: current character if they already have loot, otherwise all.
-    if CharacterHasLoot(PlayerName()) then
-        characterFilter = PlayerName()
-    else
-        characterFilter = FILTER_ALL
+    if db and db.options and db.options.characterFilter then
+        characterFilter = db.options.characterFilter
+        if characterFilter ~= FILTER_ALL and not IsPlayedCharacter(characterFilter) then
+            characterFilter = FILTER_ALL
+        end
+        return
     end
+    characterFilter = FILTER_ALL
 end
 
 local function SetCharacterFilter(value)
     characterFilter = value or FILTER_ALL
+    if characterFilter ~= FILTER_ALL and not IsPlayedCharacter(characterFilter) then
+        characterFilter = FILTER_ALL
+    end
     if db and db.options then
         db.options.characterFilter = characterFilter
     end
@@ -654,12 +759,58 @@ local function CharacterFilterLabel()
     return characterFilter
 end
 
-local function EntryMatchesCharacter(entry)
+function RaidMatchesCharacter(raid)
     EnsureCharacterFilter()
+    if not raid then return false end
     if not characterFilter or characterFilter == FILTER_ALL then
         return true
     end
-    return entry and entry.winner == characterFilter
+    return SessionOwner(raid) == characterFilter
+end
+
+function EntryVisible(entry)
+    return entry and not IsCurrencyItem(entry.id, entry.link)
+end
+
+function DisplayZone(raid)
+    if not raid then return GetZone() end
+    local zone = raid.zone
+    if not IsPlaceholderZone(zone) then return zone end
+    local counts, order = {}, {}
+    for _, entry in ipairs(raid.loot or {}) do
+        local entryZone = entry.zone
+        if entryZone and not IsPlaceholderZone(entryZone) then
+            if not counts[entryZone] then
+                counts[entryZone] = 0
+                table.insert(order, entryZone)
+            end
+            counts[entryZone] = counts[entryZone] + 1
+        end
+    end
+    local best, bestCount = nil, 0
+    for _, entryZone in ipairs(order) do
+        if counts[entryZone] > bestCount then
+            best = entryZone
+            bestCount = counts[entryZone]
+        end
+    end
+    if best then
+        raid.zone = best
+        return best
+    end
+    return zone or "Unknown"
+end
+
+local function UpgradeSessionZone(raid)
+    if not raid then return end
+    local zone = GetZone()
+    if InRealInstance() and not IsPlaceholderZone(zone) then
+        if IsPlaceholderZone(raid.zone) or raid.zone ~= zone then
+            raid.zone = zone
+        end
+    elseif IsPlaceholderZone(raid.zone) then
+        DisplayZone(raid)
+    end
 end
 
 local function ClassStatusForItem(itemId, class, spec)
@@ -695,7 +846,7 @@ local function RaidDropCount(raid)
     local n = 0
     if not raid or not raid.loot then return 0 end
     for _, e in ipairs(raid.loot) do
-        if EntryMatchesCharacter(e) and not IsCurrencyItem(e.id, e.link) then n = n + 1 end
+        if EntryVisible(e) then n = n + 1 end
     end
     return n
 end
@@ -703,12 +854,13 @@ end
 function GokoxLootHistory_CountVisible()
     if not db then return 0 end
     EnsureCharacterFilter()
-    local class, spec = GetDisplayClassSpec()
+    local class, spec = GetFilterClassSpec()
     local raid = selectedRaidId and db.raids[selectedRaidId]
     local n = 0
     local function consider(r)
+        if not RaidMatchesCharacter(r) then return end
         for _, entry in ipairs(r.loot or {}) do
-            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) and not IsCurrencyItem(entry.id, entry.link) then
+            if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
                 n = n + 1
             end
         end
@@ -734,18 +886,92 @@ function GokoxLootHistory_EmptyStateShown()
     return lootList and lootList.emptyText and lootList.emptyText:IsShown() and true or false
 end
 
+
 -- ============================================================
 -- Boss / zone
 -- ============================================================
+local function PersistBoss()
+    if not db then return end
+    db.lastBoss = lastBoss
+    db.lastBossAt = lastBossAt
+    db.lastBossZone = lastBossZone
+end
+
+local function BossLooksValid(unit)
+    if not unit or not UnitExists or not UnitExists(unit) then return false end
+    if UnitIsPlayer and UnitIsPlayer(unit) then return false end
+    if UnitCanAttack and not UnitCanAttack("player", unit) then return false end
+    local level = UnitLevel and UnitLevel(unit) or 0
+    local classif = UnitClassification and UnitClassification(unit) or ""
+    return level == -1 or level >= 80 or classif == "worldboss" or classif == "rareelite" or classif == "elite"
+end
+
+local function RememberBoss(name)
+    if not name or name == "" or name == "Unknown" then return end
+    lastBoss = name
+    lastBossAt = NowStamp()
+    lastBossZone = GetZone()
+    PersistBoss()
+end
+
+local function ClearBoss()
+    lastBoss = nil
+    lastBossAt = 0
+    lastBossZone = nil
+    PersistBoss()
+end
+
+local function RestoreBoss()
+    if lastBoss or not db or not db.lastBoss then return end
+    local stamp = tonumber(db.lastBossAt) or 0
+    if stamp <= 0 or NowStamp() - stamp > BOSS_STICKY_SEC then return end
+    local zone = GetZone()
+    local savedZone = db.lastBossZone
+    if savedZone and savedZone ~= zone and not IsPlaceholderZone(savedZone) and not IsPlaceholderZone(zone) then
+        return
+    end
+    lastBoss = db.lastBoss
+    lastBossAt = stamp
+    lastBossZone = savedZone or zone
+end
+
+function CurrentBossName()
+    RestoreBoss()
+    if not lastBoss then return nil end
+    if lastBossAt > 0 and NowStamp() - lastBossAt > BOSS_STICKY_SEC then
+        ClearBoss()
+        return nil
+    end
+    local zone = GetZone()
+    if lastBossZone and zone ~= lastBossZone and not IsPlaceholderZone(lastBossZone) and not IsPlaceholderZone(zone) then
+        ClearBoss()
+        return nil
+    end
+    return lastBoss
+end
+
 local function UpdateLastBoss()
-    if not UnitExists or not UnitExists("target") then return end
-    if UnitIsPlayer and UnitIsPlayer("target") then return end
-    if UnitCanAttack and not UnitCanAttack("player", "target") then return end
-    local name = UnitName("target")
-    local level = UnitLevel and UnitLevel("target") or 0
-    local classif = UnitClassification and UnitClassification("target") or ""
-    if name and (level == -1 or level >= 80 or classif == "worldboss" or classif == "rareelite" or classif == "elite") then
-        lastBoss = name
+    if BossLooksValid("target") then
+        RememberBoss(UnitName("target"))
+    end
+end
+
+local function NoteBossDeath(destName)
+    if not destName or destName == "" then return end
+    if destName == lastBoss or (BossLooksValid("target") and UnitName("target") == destName) then
+        RememberBoss(destName)
+    end
+end
+
+local function OnBossZoneChanged()
+    local zone = GetZone()
+    if lastBoss and lastBossZone and zone ~= lastBossZone then
+        if IsPlaceholderZone(lastBossZone) and not IsPlaceholderZone(zone) then
+            lastBossZone = zone
+            PersistBoss()
+        elseif not IsPlaceholderZone(zone) then
+            ClearBoss()
+        end
     end
 end
 
@@ -753,7 +979,30 @@ local bossFrame = CreateFrame("Frame")
 bossFrame:RegisterEvent("PLAYER_TARGET_CHANGED")
 bossFrame:RegisterEvent("UNIT_TARGET")
 bossFrame:RegisterEvent("LOOT_OPENED")
-bossFrame:SetScript("OnEvent", function()
+bossFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
+bossFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
+bossFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+bossFrame:RegisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+bossFrame:SetScript("OnEvent", function(_, event, ...)
+    if event == "ZONE_CHANGED_NEW_AREA" then
+        OnBossZoneChanged()
+        return
+    end
+    if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+        UpdateLastBoss()
+        if lastBoss then
+            lastBossAt = NowStamp()
+            PersistBoss()
+        end
+        return
+    end
+    if event == "COMBAT_LOG_EVENT_UNFILTERED" then
+        local _, subEvent, _, _, _, _, destName = ...
+        if subEvent == "UNIT_DIED" or subEvent == "PARTY_KILL" then
+            NoteBossDeath(destName)
+        end
+        return
+    end
     UpdateLastBoss()
 end)
 
@@ -775,6 +1024,8 @@ local function StartRaidSession()
         size    = GroupSize(),
         loot    = {},
     }
+    RememberPlayerProfile(db.raids[id])
+    UpgradeSessionZone(db.raids[id])
     Print("New raid session #" .. id .. " started in " .. db.raids[id].zone)
 end
 
@@ -783,7 +1034,8 @@ local function ResumeSession(id)
     db.currentRaidId = id
     local r = db.raids[id]
     if r then
-        r.zone = GetZone()
+        RememberPlayerProfile(r)
+        UpgradeSessionZone(r)
         r.size = GroupSize()
         Debug("Resumed raid session #" .. id)
     end
@@ -810,7 +1062,8 @@ end
 local function EnsureSession()
     if currentRaidId and db.raids[currentRaidId] then
         local r = db.raids[currentRaidId]
-        r.zone = GetZone()
+        RememberPlayerProfile(r)
+        UpgradeSessionZone(r)
         r.size = GroupSize()
         return
     end
@@ -851,10 +1104,11 @@ local function AddLootEntry(winner, itemLink, itemId, quality, isTest)
         id      = itemId,
         quality = quality,
         zone    = GetZone(),
-        boss    = lastBoss or "Unknown",
+        boss    = CurrentBossName() or "Unknown",
         test    = isTest and true or nil,
     }
     table.insert(r.loot, entry)
+    UpgradeSessionZone(r)
 
     local who = GetWhoNeeds(itemId)
     local bisCount, altCount = 0, 0
@@ -1107,14 +1361,12 @@ local function SortedRaids()
 end
 
 local function EnsureSelectedRaid()
-    if selectedRaidId and db.raids[selectedRaidId] then
-        if RaidDropCount(db.raids[selectedRaidId]) > 0 or characterFilter == FILTER_ALL or not characterFilter then
-            return
-        end
+    if selectedRaidId and db.raids[selectedRaidId] and RaidMatchesCharacter(db.raids[selectedRaidId]) then
+        return
     end
     local function usable(id)
         local r = id and db.raids[id]
-        return r and (RaidDropCount(r) > 0 or not characterFilter or characterFilter == FILTER_ALL)
+        return r and RaidMatchesCharacter(r)
     end
     if usable(currentRaidId) then
         selectedRaidId = currentRaidId
@@ -1125,7 +1377,7 @@ local function EnsureSelectedRaid()
         return
     end
     for _, r in ipairs(SortedRaids()) do
-        if RaidDropCount(r) > 0 or not characterFilter or characterFilter == FILTER_ALL then
+        if RaidMatchesCharacter(r) then
             selectedRaidId = r.id
             return
         end
@@ -1188,10 +1440,11 @@ function RefreshUI()
     EnsureCharacterFilter()
     EnsureSelectedRaid()
 
-    local class, spec = GetDisplayClassSpec()
+    local headerClass, headerSpec = GetDisplayClassSpec()
+    local class, spec = GetFilterClassSpec()
     if mainFrame.specText then
-        local specColor = ClassColorCode(class)
-        mainFrame.specText:SetText("|cffe8edf5" .. (PlayerName() or "") .. "|r  " .. specColor .. (spec or "?") .. "|r")
+        local specColor = ClassColorCode(headerClass)
+        mainFrame.specText:SetText("|cffe8edf5" .. (PlayerName() or "") .. "|r  " .. specColor .. (headerSpec or "?") .. "|r")
     end
     if mainFrame.statusPill and mainFrame.statusText then
         local label, r, g, b = GroupStatusLabel()
@@ -1206,12 +1459,17 @@ function RefreshUI()
         end
     end
 
-    local raidCount = CountRaids()
+    local raidCount = 0
+    for _, r in pairs(db.raids) do
+        if RaidMatchesCharacter(r) then raidCount = raidCount + 1 end
+    end
     local lootCount, bisMatches, altMatches = 0, 0, 0
     local raid = selectedRaidId and db.raids[selectedRaidId]
+    if raid and not RaidMatchesCharacter(raid) then raid = nil end
+    if raid then DisplayZone(raid) end
     if raid and raid.loot then
         for _, entry in ipairs(raid.loot) do
-            if EntryMatchesCharacter(entry) and not IsCurrencyItem(entry.id, entry.link) then
+            if EntryVisible(entry) then
                 lootCount = lootCount + 1
                 local st = SpecStatusForItem(entry.id, class, spec)
                 if st == "BiS" then bisMatches = bisMatches + 1
@@ -1220,9 +1478,11 @@ function RefreshUI()
         end
     else
         for _, r in pairs(db.raids) do
-            for _, entry in ipairs(r.loot or {}) do
-                if EntryMatchesCharacter(entry) and not IsCurrencyItem(entry.id, entry.link) then
-                    lootCount = lootCount + 1
+            if RaidMatchesCharacter(r) then
+                for _, entry in ipairs(r.loot or {}) do
+                    if EntryVisible(entry) then
+                        lootCount = lootCount + 1
+                    end
                 end
             end
         end
@@ -1238,7 +1498,7 @@ function RefreshUI()
     end
     if raidDrop and raidDrop.label then
         if raid then
-            raidDrop.label:SetText((raid.date or "") .. "  " .. (raid.zone or "") .. "  (" .. RaidDropCount(raid) .. ")")
+            raidDrop.label:SetText((raid.date or "") .. "  " .. DisplayZone(raid) .. "  (" .. RaidDropCount(raid) .. ")")
         else
             raidDrop.label:SetText("Select Raid")
         end
@@ -1262,7 +1522,7 @@ function RefreshUI()
     local shown = 0
     if raid and raid.loot then
         for i, entry in ipairs(raid.loot) do
-            if EntryMatchesCharacter(entry) and EntryMatchesStatus(entry, class, spec) and not IsCurrencyItem(entry.id, entry.link) then
+            if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
                 shown = shown + 1
                 local row = CreateRow(lootList.scrollChild, ROW_H)
                 row:SetPoint("TOPLEFT", 0, -y)
@@ -1612,7 +1872,7 @@ local function CreateMainFrame()
             { text = "All Characters", func = function() SetCharacterFilter(FILTER_ALL); selectedRaidId = nil; RefreshUI() end },
             { text = "This Character (" .. PlayerName() .. ")", func = function() SetCharacterFilter(PlayerName()); selectedRaidId = nil; RefreshUI() end },
         }
-        for _, name in ipairs(GetSavedCharacters()) do
+        for _, name in ipairs(GetPlayedCharacters()) do
             if name ~= PlayerName() then
                 local captured = name
                 table.insert(items, {
@@ -1635,9 +1895,9 @@ local function CreateMainFrame()
         for _, r in ipairs(SortedRaids()) do
             local raid = r
             local drops = RaidDropCount(raid)
-            if drops > 0 or not characterFilter or characterFilter == FILTER_ALL then
+            if RaidMatchesCharacter(raid) then
                 table.insert(items, {
-                    text = (raid.date or "") .. "  " .. (raid.zone or "") .. "  (" .. drops .. ")",
+                    text = (raid.date or "") .. "  " .. DisplayZone(raid) .. "  (" .. drops .. ")",
                     func = function()
                         selectedRaidId = raid.id
                         selectedLootIdx = nil
@@ -1922,7 +2182,7 @@ local function InjectTestLoot()
             StartRaidSession()
         end
     end
-    lastBoss = lastBoss or "Test Boss"
+    if not CurrentBossName() then RememberBoss("Test Boss") end
     AddLootEntry(PlayerName(), TEST_LINK, 50604, 4, true)
     selectedRaidId = currentRaidId or db.currentRaidId
     Print("Injected a sample epic loot entry. Use /glh clear test to remove test rows.")
@@ -1960,14 +2220,22 @@ eventFrame:RegisterEvent("PLAYER_LOGOUT")
 eventFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
 eventFrame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
 eventFrame:RegisterEvent("CHARACTER_POINTS_CHANGED")
+eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
 
 eventFrame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then
         InitDB()
+        RestoreBoss()
         CreateMinimapButton()
         Print("Loaded v" .. VERSION .. ". Tracks epic loot in party/raid. History stays after you leave. /glh")
     elseif event == "PLAYER_ENTERING_WORLD" then
         if not db then InitDB() end
+        RestoreBoss()
+        if currentRaidId and db.raids[currentRaidId] then
+            UpgradeSessionZone(db.raids[currentRaidId])
+        elseif db.currentRaidId and db.raids[db.currentRaidId] then
+            UpgradeSessionZone(db.raids[db.currentRaidId])
+        end
         CheckGroupState()
         ApplyAutoSpec(true)
         StartSpecRetry()
@@ -1976,6 +2244,16 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         RefreshClassCache()
     elseif event == "CHAT_MSG_LOOT" then
         OnChatLoot(arg1)
+    elseif event == "ZONE_CHANGED_NEW_AREA" then
+        if not db then InitDB() end
+        OnBossZoneChanged()
+        local id = currentRaidId or db.currentRaidId
+        if id and db.raids[id] then
+            UpgradeSessionZone(db.raids[id])
+        end
+        if mainFrame and mainFrame:IsShown() and RefreshUI then
+            RefreshUI()
+        end
     elseif event == "PLAYER_TALENT_UPDATE" or event == "CHARACTER_POINTS_CHANGED" then
         ApplyAutoSpec(true)
     elseif event == "ACTIVE_TALENT_GROUP_CHANGED" then
@@ -2035,4 +2313,60 @@ SlashCmdList["GOKOXLOOTHISTORY"] = function(msg)
     else
         ToggleUI()
     end
+end
+
+function GokoxLootHistory_CharacterOptions()
+    local options = { "All Characters", "This Character (" .. PlayerName() .. ")" }
+    for _, name in ipairs(GetPlayedCharacters()) do
+        if name ~= PlayerName() then
+            table.insert(options, name)
+        end
+    end
+    return options
+end
+
+function GokoxLootHistory_RaidOptions()
+    local options = {}
+    for _, raid in ipairs(SortedRaids()) do
+        if RaidMatchesCharacter(raid) then
+            table.insert(options, {
+                id = raid.id,
+                zone = DisplayZone(raid),
+                owner = SessionOwner(raid),
+                drops = RaidDropCount(raid),
+            })
+        end
+    end
+    return options
+end
+
+function GokoxLootHistory_SelectRaid(id)
+    selectedRaidId = tonumber(id)
+end
+
+function GokoxLootHistory_VisibleWinners()
+    local winners = {}
+    if not db then return winners end
+    EnsureCharacterFilter()
+    EnsureSelectedRaid()
+    local raid = selectedRaidId and db.raids[selectedRaidId]
+    if not raid or not RaidMatchesCharacter(raid) then return winners end
+    local class, spec = GetFilterClassSpec()
+    for _, entry in ipairs(raid.loot or {}) do
+        if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
+            table.insert(winners, entry.winner)
+        end
+    end
+    return winners
+end
+
+function GokoxLootHistory_SelectedRaidZone()
+    if not db then return nil end
+    EnsureSelectedRaid()
+    local raid = selectedRaidId and db.raids[selectedRaidId]
+    return raid and DisplayZone(raid) or nil
+end
+
+function GokoxLootHistory_LastBoss()
+    return CurrentBossName()
 end

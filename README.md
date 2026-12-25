@@ -21,22 +21,27 @@ BiS gear tracker for **ICC 25H**, **Ruby Sanctum 25H**, and **ToGC 25**. Shows a
 - `/gbis auto` — toggle the panel on Inspect
 - `/gbis char` — toggle the panel on Character (C)
 
-### GokoxLootHistory (v1.7)
+### GokoxLootHistory (v1.8)
 
-Raid and party loot history tracker. Records epic loot while you are in a group, with BiS/ALT tagging from `GokoxBiSTracker`.
+Raid and party loot history tracker. Records epic and legendary loot while you are in a group, with BiS/ALT tagging from `GokoxBiSTracker` when that addon is loaded.
 
-**Requires `GokoxBiSTracker`.** Enable both addons.
+Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` enabled.
 
 **Features**
-- Permanent raid/party loot history (epic items only)
+- Raid/party loot history for epic and legendary items
+- History stays saved and viewable after you leave the group
 - BiS / ALT tagging using GokoxBiSTracker data
 - Toon and Raid filters
 - Needs and Spec toggles
-- Minimap button and export
+- Item icons, hover tooltips, Shift-click chat links, right-click announce
+- Minimap button
 
 **Slash commands**
 - `/glh` — open the loot history window
 - `/glh status` — show tracking status and saved raid count
+- `/glh test` — inject a sample epic so you can check `/reload` persistence
+- `/glh clear` — remove test entries
+- `/glh debug` — toggle debug messages
 
 ## Installation (WotLK 3.3.5a)
 
@@ -53,4 +58,4 @@ Raid and party loot history tracker. Records epic loot while you are in a group,
    ```
 
 3. Restart the game, or type `/reload` if the folders were already present.
-4. Enable both addons on the character select AddOns list. `GokoxLootHistory` will not load without `GokoxBiSTracker`.
+4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history.

@@ -2,7 +2,7 @@
 ## Title: |cff00ccffGokox|r Boss Guide Core
 ## Notes: Load-on-demand ICC / Ruby Sanctum boss guide data, UI, and DBM bridge.
 ## Author: Gokox
-## Version: 1.2
+## Version: 1.2.1
 ## LoadOnDemand: 1
 ## Dependencies: GokoxBossGuide
 ## OptionalDeps: DBM-Core

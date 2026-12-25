@@ -34,11 +34,15 @@ local function InitDB()
             announce = true,
             showMinimap = true,
             minimapAngle = 214,
+            autoShowOnPull = false,
+            autoOpen = false,
         }
     end
     local db = GokoxBossGuideDB
     if db.showMinimap == nil then db.showMinimap = true end
     if not db.minimapAngle then db.minimapAngle = 214 end
+    db.autoShowOnPull = false
+    db.autoOpen = false
 end
 
 local function InTrackedRaid()

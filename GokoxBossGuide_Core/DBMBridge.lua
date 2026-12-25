@@ -50,10 +50,10 @@ end
 function GBG.OnDBMPull(event, mod)
     SelectFromMod(mod)
     GBG.dbmStatus = "Pull"
+    -- Sync boss, difficulty, and the live strip. Never auto-open the window.
     SetLive("PULL", (SafeModName(mod) or "Boss") .. " pulled", nil, SafeModName(mod))
-    local db = GBG.GetDB()
-    if db and GBG.ShowUI then
-        GBG.ShowUI()
+    if GBG.RefreshUIIfOpen then
+        GBG.RefreshUIIfOpen()
     end
 end
 

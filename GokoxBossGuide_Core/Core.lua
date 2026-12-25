@@ -1,5 +1,5 @@
 --[[
-  Gokox Boss Guide 1.2  –  WoW 3.3.5a (WotLK)
+  Gokox Boss Guide 1.2.1  –  WoW 3.3.5a (WotLK)
   Per-boss ICC / Ruby Sanctum overviews for 10N, 10H, 25N, 25H.
   Works standalone. Optional DBM-Core live strip.
   Slash: /gbg
@@ -8,7 +8,7 @@
 GokoxBossGuide = GokoxBossGuide or {}
 local GBG = GokoxBossGuide
 
-GBG.VERSION = "1.2"
+GBG.VERSION = "1.2.1"
 GBG.ADDON = "GokoxBossGuide_Core"
 GBG.STUB = "GokoxBossGuide"
 GBG.bosses = {}
@@ -68,6 +68,8 @@ function GBG.InitDB()
             announce = true,
             showMinimap = true,
             minimapAngle = 214,
+            autoShowOnPull = false,
+            autoOpen = false,
         }
     end
     db = GokoxBossGuideDB
@@ -78,6 +80,9 @@ function GBG.InitDB()
     if db.announce == nil then db.announce = true end
     if db.showMinimap == nil then db.showMinimap = true end
     if not db.minimapAngle then db.minimapAngle = 214 end
+    -- Pull / target / zone sync must never reopen the window.
+    db.autoShowOnPull = false
+    db.autoOpen = false
     if not db.width then db.width = 1040 end
     if not db.height then db.height = 680 end
 end

@@ -861,6 +861,16 @@ function GBG.CreateUI()
     GBG.ApplyFrameState()
 end
 
+function GBG.IsUIShown()
+    return mainFrame and mainFrame:IsShown()
+end
+
+function GBG.RefreshUIIfOpen()
+    if GBG.IsUIShown() and GBG.RefreshUI then
+        GBG.RefreshUI()
+    end
+end
+
 function GBG.ShowUI()
     GBG.CreateUI()
     mainFrame:Show()

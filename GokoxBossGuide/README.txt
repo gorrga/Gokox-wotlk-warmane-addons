@@ -1,4 +1,4 @@
-Gokox Boss Guide 1.2
+Gokox Boss Guide 1.2.1
 WoW 3.3.5a / Warmane  (Interface 30300)
 
 Copy BOTH folders into World of Warcraft/Interface/AddOns/:
@@ -20,6 +20,9 @@ Slash
   Shift-click an ability row to link the spell in chat.
   Right-click posts a raid callout. Ctrl+Right-click sends a raid warning.
   Long posts are split under the 3.3.5 chat limit.
+
+  The guide never opens by itself on pull, target, or zone.
+  Open it with the minimap icon, /gbg, or /gbg show.
 
   /gbg                 toggle the guide
   /gbg show | hide

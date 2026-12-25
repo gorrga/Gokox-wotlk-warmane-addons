@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: Gokox Death Recap (window)
+## Notes: Loaded automatically when needed. Keep it enabled.
+## Version: 2.3
+## Dependencies: Skada, GokoxDeathRecap
+## LoadOnDemand: 1
+## SavedVariables: GokoxDeathRecapDB
+
+GokoxDeathRecap_UI.lua

@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="GOKOXRB_COPY" header="GOKOXRB" runOnUp="true">
+        if keystate == "up" and GokoxRaidBrowser_Load() then GokoxRB_Copy() end
+    </Binding>
+</Bindings>

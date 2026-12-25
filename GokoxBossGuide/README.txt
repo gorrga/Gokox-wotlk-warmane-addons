@@ -1,4 +1,4 @@
-Gokox Boss Guide 1.1
+Gokox Boss Guide 1.2
 WoW 3.3.5a / Warmane  (Interface 30300)
 
 Copy BOTH folders into World of Warcraft/Interface/AddOns/:
@@ -16,8 +16,10 @@ Minimap
   /gbg minimap         show or hide the minimap button
 
 Slash
+  Click the summary, timeline, or a phase header to post it to raid.
   Shift-click an ability row to link the spell in chat.
   Right-click posts a raid callout. Ctrl+Right-click sends a raid warning.
+  Long posts are split under the 3.3.5 chat limit.
 
   /gbg                 toggle the guide
   /gbg show | hide

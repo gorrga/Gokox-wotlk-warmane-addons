@@ -1,5 +1,5 @@
 --[[
-  Gokox Boss Guide 1.1  –  WoW 3.3.5a (WotLK)
+  Gokox Boss Guide 1.2  –  WoW 3.3.5a (WotLK)
   Per-boss ICC / Ruby Sanctum overviews for 10N, 10H, 25N, 25H.
   Works standalone. Optional DBM-Core live strip.
   Slash: /gbg
@@ -8,7 +8,7 @@
 GokoxBossGuide = GokoxBossGuide or {}
 local GBG = GokoxBossGuide
 
-GBG.VERSION = "1.1"
+GBG.VERSION = "1.2"
 GBG.ADDON = "GokoxBossGuide_Core"
 GBG.STUB = "GokoxBossGuide"
 GBG.bosses = {}
@@ -58,7 +58,7 @@ function GBG.InitDB()
             x = 0,
             y = 0,
             width = 1040,
-            height = 640,
+            height = 680,
             locked = false,
             difficulty = "25H",
             manualDiff = false,
@@ -79,7 +79,7 @@ function GBG.InitDB()
     if db.showMinimap == nil then db.showMinimap = true end
     if not db.minimapAngle then db.minimapAngle = 214 end
     if not db.width then db.width = 1040 end
-    if not db.height then db.height = 640 end
+    if not db.height then db.height = 680 end
 end
 
 function GBG.IsHeroic(diff)
@@ -279,6 +279,91 @@ local function CanRaidWarn()
     return false
 end
 
+local CHAT_LIMIT = 240
+
+local function LinkSafeCut(msg, limit)
+    local cut = limit
+    local searchFrom = 1
+    while true do
+        local hStart = string.find(msg, "|H", searchFrom, true)
+        if not hStart or hStart > limit then break end
+        local hEnd = string.find(msg, "|h|r", hStart, true)
+        if not hEnd then
+            hEnd = string.find(msg, "|h", hStart + 2, true)
+        end
+        if hEnd and hEnd + 2 > limit and hStart > 1 then
+            return hStart - 1
+        end
+        searchFrom = (hEnd or hStart) + 1
+    end
+    local i = limit
+    while i > 40 do
+        local ch = string.sub(msg, i, i)
+        if ch == " " or ch == "." or ch == ";" or ch == "," then
+            return i
+        end
+        i = i - 1
+    end
+    return cut
+end
+
+function GBG.ChunkChat(msg, limit)
+    limit = limit or CHAT_LIMIT
+    msg = tostring(msg or "")
+    local chunks = {}
+    while string.len(msg) > limit do
+        local cut = LinkSafeCut(msg, limit)
+        if cut < 1 then cut = limit end
+        local piece = strtrim(string.sub(msg, 1, cut))
+        if piece ~= "" then
+            table.insert(chunks, piece)
+        end
+        msg = strtrim(string.sub(msg, cut + 1))
+        if cut >= string.len(msg) + cut and piece == "" then
+            break
+        end
+    end
+    if msg ~= "" then
+        table.insert(chunks, msg)
+    end
+    return chunks
+end
+
+function GBG.SendGuideChat(msg, raidWarn)
+    if not msg or msg == "" then return end
+    local channel
+    if raidWarn and CanRaidWarn() then
+        channel = "RAID_WARNING"
+    elseif GetNumRaidMembers() > 0 then
+        channel = "RAID"
+    elseif GetNumPartyMembers() > 0 then
+        channel = "PARTY"
+    end
+    local chunks = GBG.ChunkChat(msg, CHAT_LIMIT)
+    for _, chunk in ipairs(chunks) do
+        if string.len(chunk) > 255 then
+            chunk = string.sub(chunk, 1, 240)
+        end
+        if channel then
+            SendChatMessage(chunk, channel)
+        else
+            GBG.Print(chunk)
+        end
+    end
+end
+
+function GBG.InsertChatText(text)
+    if not text or text == "" then return end
+    local editBox = ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow()
+    if editBox and ChatEdit_InsertLink then
+        ChatEdit_InsertLink(text)
+    elseif ChatFrame_OpenChat then
+        ChatFrame_OpenChat(text)
+    else
+        GBG.Print(text)
+    end
+end
+
 function GBG.PostAbilityCallout(ability, raidWarn)
     if not ability then return end
     local db = GBG.GetDB()
@@ -288,15 +373,54 @@ function GBG.PostAbilityCallout(ability, raidWarn)
     local cds = ability.cds
     if type(cds) == "table" then cds = GBG.DiffValue(cds, diff) end
     local msg = string.format("%s (%s): %s | CDs: %s", GBG.GetAbilityLink(ability), diff, todo or "", cds or "")
-    if raidWarn and CanRaidWarn() then
-        SendChatMessage(msg, "RAID_WARNING")
-    elseif GetNumRaidMembers() > 0 then
-        SendChatMessage(msg, "RAID")
-    elseif GetNumPartyMembers() > 0 then
-        SendChatMessage(msg, "PARTY")
-    else
-        GBG.Print(msg)
+    GBG.SendGuideChat(msg, raidWarn)
+end
+
+local function PhaseText(value, diff)
+    if type(value) == "table" then
+        return GBG.DiffValue(value, diff)
     end
+    return value or ""
+end
+
+function GBG.BuildSummaryMessage(kind)
+    local boss = GBG.GetBoss()
+    local db = GBG.GetDB()
+    if not boss or not db then return "" end
+    local diff = db.difficulty or "25H"
+    if kind == "timeline" then
+        return string.format("[%s (%s)] Timeline: %s", boss.name, diff, boss.timeline or "")
+    end
+    local text = (boss.summary or "")
+    if boss.positioning and boss.positioning ~= "" then
+        text = text .. " " .. boss.positioning
+    end
+    return string.format("[%s (%s)]: %s", boss.name, diff, text)
+end
+
+function GBG.PostSummary(kind, raidWarn)
+    GBG.SendGuideChat(GBG.BuildSummaryMessage(kind), raidWarn)
+end
+
+function GBG.BuildPhaseMessage(phaseLabel)
+    local boss = GBG.GetBoss()
+    local db = GBG.GetDB()
+    if not boss or not db or not phaseLabel or phaseLabel == "" then return "" end
+    local diff = db.difficulty or "25H"
+    local names = {}
+    for _, ability in ipairs(boss.abilities or {}) do
+        local phase = PhaseText(ability.phase, diff)
+        local br = PhaseText(ability.phaseBreak, diff)
+        if phase == phaseLabel or br == phaseLabel then
+            table.insert(names, ability.name)
+        end
+    end
+    local body = (#names > 0) and table.concat(names, ", ") or "See guide"
+    return string.format("[%s (%s) - %s]: %s", boss.name, diff, phaseLabel, body)
+end
+
+function GBG.PostPhaseCallout(phaseLabel, raidWarn)
+    GBG.SendGuideChat(GBG.BuildPhaseMessage(phaseLabel), raidWarn)
 end
 
 function GBG.AbilityVisible(ability, role, diff)
@@ -348,7 +472,7 @@ function GBG.AnnounceBoss()
     for _, line in ipairs(lines) do
         local msg = "[GBG] " .. line
         if channel then
-            SendChatMessage(msg, channel)
+            GBG.SendGuideChat(msg, false)
         else
             GBG.Print(line)
         end
@@ -357,7 +481,7 @@ end
 
 function GBG.ResetPosition()
     db.point, db.relPoint, db.x, db.y = "CENTER", "CENTER", 0, 0
-    db.width, db.height = 1040, 640
+    db.width, db.height = 1040, 680
     db.locked = false
     db.manualDiff = false
     if GBG.ApplyFrameState then GBG.ApplyFrameState() end

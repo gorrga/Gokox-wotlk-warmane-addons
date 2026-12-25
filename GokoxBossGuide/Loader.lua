@@ -24,7 +24,7 @@ local function InitDB()
             x = 0,
             y = 0,
             width = 1040,
-            height = 640,
+            height = 680,
             locked = false,
             difficulty = "25H",
             manualDiff = false,

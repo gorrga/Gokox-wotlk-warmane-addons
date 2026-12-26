@@ -3,7 +3,7 @@ local EXPIRE, ROWS, HEIGHT = 300, 12, 18
 local entries, shown = {}, {}
 
 local RAIDS = {
-    { "ICC", { "icc" } },
+    { "ICC", { "icc", "lod" } },
     { "RS", { "rs", "ruby" } },
     { "TOC", { "toc", "togc" } },
     { "VOA", { "voa" } },

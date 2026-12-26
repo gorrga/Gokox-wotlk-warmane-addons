@@ -30,6 +30,7 @@ dofile("GokoxAH_Core/Pricing.lua")
 dofile("GokoxAH_Core/Depth.lua")
 dofile("GokoxAH_Core/Columns.lua")
 dofile("GokoxAH_Core/ShoppingImport.lua")
+dofile("GokoxAH_Core/SellTab.lua")
 
 local AH = GokoxAH
 ok(AH ~= nil, "GokoxAH table exists")
@@ -317,6 +318,40 @@ ok(#over40g == 1 and over40g[1].name == "Wool Cloth", "budget above reset cost k
 
 ok(AH.ParseMoney("8g 50s") == 85000, "ParseMoney gold/silver")
 ok(AH.ParseMoney("8.5") == 85000, "ParseMoney decimal gold")
+
+---------------------------------------------------------------------------
+-- Non-consumable sell queue: filters + vendor-safe undercut
+---------------------------------------------------------------------------
+ok(AH.IsEligibleNonConsumable({ itemId = 1, name = "Dreamfoil", itemType = "Trade Goods", rarity = 1 }) == true, "trade goods are eligible")
+ok(AH.IsEligibleNonConsumable({ itemId = 2, name = "Flask", itemType = "Consumable", rarity = 1 }) == false, "consumables are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 3, name = "Broken Fang", itemType = "Miscellaneous", rarity = 0 }) == false, "grey items are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 4, name = "Quest Note", itemType = "Quest", rarity = 1 }) == false, "quest items are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 5, name = "Bound Helm", itemType = "Armor", rarity = 3, soulbound = true }) == false, "soulbound items are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 6, name = "BoE Chest", itemType = "Armor", rarity = 2 }) == true, "BoE gear is eligible")
+
+ok(AH.VendorSafeFloor(95) == 100, "vendor floor ceil(95/0.95) = 100")
+ok(AH.VendorSafeFloor(100) == math.ceil(100 / 0.95), "vendor floor uses ceil(vendor/0.95)")
+
+local safe = AH.SafeSellUnit(10000, 50, { undercutMode = "copper", undercutCopper = 1 })
+ok(safe == 9999, "undercut 1c from 1g market")
+local floored = AH.SafeSellUnit(80, 100, { undercutMode = "copper", undercutCopper = 1 })
+ok(floored == math.ceil(100 / 0.95), "never posts below vendor-safe floor")
+ok(floored * 0.95 >= 100, "floor still beats vendor after 5% AH cut")
+
+local bag = {
+    { itemId = 13463, name = "Dreamfoil", itemType = "Trade Goods", rarity = 1, count = 20, maxStack = 20, vendorPrice = 50 },
+    { itemId = 13446, name = "Major Healing Potion", itemType = "Consumable", rarity = 1, count = 5, maxStack = 5, vendorPrice = 100 },
+    { itemId = 7073, name = "Broken Fang", itemType = "Miscellaneous", rarity = 0, count = 8, maxStack = 10, vendorPrice = 12 },
+    { itemId = 1234, name = "Soulbound Blade", itemType = "Weapon", rarity = 3, soulbound = true, count = 1, maxStack = 1, vendorPrice = 2000 },
+    { itemId = 43102, name = "Frozen Orb", itemType = "Trade Goods", rarity = 3, count = 2, maxStack = 20, vendorPrice = 0 },
+}
+local prices = { [13463] = 12000, ["Frozen Orb"] = 500000 }
+local queue = AH.BuildNonConsumablePostQueue(bag, prices, { undercutMode = "copper", undercutCopper = 1 })
+ok(#queue == 2, "queue keeps only eligible priced non-consumables")
+ok(queue[1].name == "Dreamfoil" and queue[1].stack == 20 and queue[1].stacks == 1, "Dreamfoil posts as one stack of 20")
+ok(queue[1].unitPrice == 11999, "Dreamfoil undercuts live/saved min by 1c")
+ok(queue[1].buyout == 11999 * 20, "Dreamfoil stack buyout")
+ok(queue[2].name == "Frozen Orb" and queue[2].unitPrice == 499999, "Frozen Orb uses name price lookup and undercut")
 
 ---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs

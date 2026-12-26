@@ -11,6 +11,10 @@ local liveAuctions = {}
 local postQueue = {}
 local postingAll = false
 local sellRows, compRows = {}, {}
+local nonConsQueue = {}
+local nonConsReady = false
+local nonConsScanning = false
+local sellScanTip
 
 local function Options()
     AH.InitDB()
@@ -83,6 +87,170 @@ local function MaxStack(itemId, link)
         if stack and stack > 0 then return stack end
     end
     return 1
+end
+
+function AH.VendorSafeFloor(vendorPrice)
+    vendorPrice = tonumber(vendorPrice) or 0
+    if vendorPrice <= 0 then return 1 end
+    return math.ceil(vendorPrice / 0.95)
+end
+
+function AH.IsEligibleNonConsumable(item)
+    if type(item) ~= "table" then return false end
+    local itemType = item.itemType or item.class
+    local rarity = item.rarity
+    if rarity == nil then rarity = item.quality end
+    if itemType == "Consumable" then return false end
+    if itemType == "Quest" or item.quest then return false end
+    if rarity == 0 then return false end
+    if item.soulbound then return false end
+    if not item.itemId and not item.name then return false end
+    return true
+end
+
+function AH.SafeSellUnit(marketUnit, vendorPrice, options)
+    options = options or {}
+    marketUnit = tonumber(marketUnit) or 0
+    local unit = 0
+    if marketUnit > 0 and AH.UndercutPrice then
+        unit = AH.UndercutPrice(marketUnit, options.undercutMode, options.undercutCopper, options.undercutPct)
+    elseif marketUnit > 0 then
+        unit = marketUnit - 1
+        if unit < 1 then unit = 1 end
+    end
+    local floor = AH.VendorSafeFloor(vendorPrice)
+    if unit < floor then unit = floor end
+    return unit
+end
+
+-- items: bag rows with itemType/rarity/soulbound/vendorPrice/count
+-- priceFor(item) returns live or saved unit buyout
+function AH.BuildNonConsumablePostQueue(items, priceFor, options)
+    local queue = {}
+    options = options or {}
+    for _, item in ipairs(items or {}) do
+        if AH.IsEligibleNonConsumable(item) then
+            local market = 0
+            if type(priceFor) == "function" then
+                market = tonumber(priceFor(item)) or 0
+            elseif type(priceFor) == "table" then
+                market = tonumber(priceFor[item.itemId] or priceFor[item.name]) or 0
+            end
+            local vendor = tonumber(item.vendorPrice) or 0
+            if market > 0 or vendor > 0 then
+                local unit = AH.SafeSellUnit(market, vendor, options)
+                local maxStack = tonumber(item.maxStack) or 1
+                if maxStack < 1 then maxStack = 1 end
+                local count = tonumber(item.count) or 1
+                local stack = math.min(count, maxStack)
+                if stack < 1 then stack = 1 end
+                local stacks = math.max(1, math.floor(count / stack))
+                queue[#queue + 1] = {
+                    itemId = item.itemId,
+                    name = item.name,
+                    link = item.link,
+                    count = count,
+                    vendorPrice = vendor,
+                    marketUnit = market,
+                    unitPrice = unit,
+                    stack = stack,
+                    stacks = stacks,
+                    buyout = math.floor(unit * stack + 0.5),
+                }
+            end
+        end
+    end
+    return queue
+end
+
+local function ScanTip()
+    if sellScanTip then return sellScanTip end
+    if not CreateFrame then return nil end
+    sellScanTip = CreateFrame("GameTooltip", "GokoxAHSellScanTip", nil, "GameTooltipTemplate")
+    sellScanTip:SetOwner(UIParent or sellScanTip, "ANCHOR_NONE")
+    return sellScanTip
+end
+
+local function BagItemSoulbound(bag, slot)
+    local tip = ScanTip()
+    if not tip or not tip.SetBagItem then return false end
+    tip:ClearLines()
+    tip:SetOwner(UIParent or tip, "ANCHOR_NONE")
+    tip:SetBagItem(bag, slot)
+    local bound = ITEM_SOULBOUND or "Soulbound"
+    for i = 1, (tip.NumLines and tip:NumLines() or 0) do
+        local fs = _G["GokoxAHSellScanTipTextLeft" .. i]
+        local text = fs and fs.GetText and fs:GetText()
+        if text == bound or text == "Soulbound" then
+            return true
+        end
+    end
+    return false
+end
+
+local function EnrichBagItem(item)
+    if not item then return item end
+    if GetItemInfo then
+        local name, _, quality, _, _, class, _, maxStack, _, _, vendorPrice = GetItemInfo(item.link or item.itemId)
+        item.name = item.name or name
+        item.rarity = quality
+        item.itemType = class
+        item.maxStack = maxStack or item.maxStack or 1
+        item.vendorPrice = vendorPrice or item.vendorPrice or 0
+        if class == "Quest" then item.quest = true end
+    end
+    if item.bag and item.slot then
+        item.soulbound = BagItemSoulbound(item.bag, item.slot)
+    end
+    return item
+end
+
+local function CollectEligibleNonCons()
+    local _, order = BagSnapshot()
+    local items = {}
+    for _, item in ipairs(order) do
+        EnrichBagItem(item)
+        if AH.IsEligibleNonConsumable(item) then
+            items[#items + 1] = item
+        end
+    end
+    return items
+end
+
+local function PriceForItem(item, liveMins)
+    if liveMins and item.itemId and liveMins[item.itemId] then
+        return liveMins[item.itemId]
+    end
+    if liveMins and item.name and liveMins[item.name] then
+        return liveMins[item.name]
+    end
+    local rec = item.itemId and AH.GetItemRecord and AH.GetItemRecord(item.itemId)
+    if rec and rec.currentMin and rec.currentMin > 0 then
+        return rec.currentMin
+    end
+    return 0
+end
+
+local function UpdateNonConsStatus()
+    local ui = AH.ui and AH.ui.sell
+    if not ui or not ui.nonConsStatus then return end
+    if nonConsScanning then
+        ui.nonConsStatus:SetText("|cff8ec4eaScanning non-consumables...|r")
+        return
+    end
+    if not nonConsReady or #nonConsQueue == 0 then
+        ui.nonConsStatus:SetText("")
+        return
+    end
+    local nextItem = nonConsQueue[1]
+    local qty = (nextItem.stack or 1) * (nextItem.stacks or 1)
+    ui.nonConsStatus:SetText(string.format(
+        "Non-Cons Queue: %d left — Next: %s x%d @ %s",
+        #nonConsQueue,
+        nextItem.name or "item",
+        qty,
+        AH.FormatMoney(nextItem.unitPrice or 0)
+    ))
 end
 
 local function LowestUnit(auctions)
@@ -318,7 +486,7 @@ function AH.SellTab_Create(parent)
 
     local compScroll = CreateFrame("ScrollFrame", "GokoxAHSellCompScroll", right, "UIPanelScrollFrameTemplate")
     compScroll:SetPoint("TOPLEFT", 0, -20)
-    compScroll:SetPoint("BOTTOMRIGHT", -22, 118)
+    compScroll:SetPoint("BOTTOMRIGHT", -22, 138)
     local compChild = CreateFrame("Frame", nil, compScroll)
     compChild:SetSize(500, 1)
     compScroll:SetScrollChild(compChild)
@@ -330,7 +498,7 @@ function AH.SellTab_Create(parent)
     local controls = CreateFrame("Frame", nil, right)
     controls:SetPoint("BOTTOMLEFT", 6, 6)
     controls:SetPoint("BOTTOMRIGHT", -6, 6)
-    controls:SetHeight(108)
+    controls:SetHeight(128)
 
     local function Label(text, x, y)
         local fs = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -401,6 +569,16 @@ function AH.SellTab_Create(parent)
     local refreshBtn = AH.MakeButton(controls, "Refresh bags", 100)
     refreshBtn:SetPoint("LEFT", postAllBtn, "RIGHT", 6, 0)
     refreshBtn:SetScript("OnClick", function() AH.SellTab_Refresh() end)
+    local nonConsBtn = AH.MakeButton(controls, "Post Non-Cons", 120)
+    nonConsBtn:SetPoint("LEFT", refreshBtn, "RIGHT", 6, 0)
+    nonConsBtn:SetScript("OnClick", function()
+        AH.SellTab_PostNonCons()
+    end)
+    local nonConsStatus = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    nonConsStatus:SetPoint("TOPLEFT", 0, -96)
+    nonConsStatus:SetPoint("RIGHT", controls, "RIGHT", 0, 0)
+    nonConsStatus:SetJustifyH("LEFT")
+    nonConsStatus:SetText("")
 
     stackBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
     stacksBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
@@ -421,6 +599,8 @@ function AH.SellTab_Create(parent)
         netText = netText,
         durBtn = durBtn,
         underBtn = underBtn,
+        nonConsBtn = nonConsBtn,
+        nonConsStatus = nonConsStatus,
         waiter = waiter,
         left = left,
         right = right,
@@ -442,12 +622,88 @@ function AH.SellTab_RefreshLabels()
     end
 end
 
+function AH.SellTab_PostNonCons()
+    if not AH.IsAuctionHouseOpen or not AH.IsAuctionHouseOpen() then
+        AH.Print("Open the Auction House to post non-consumables.")
+        return
+    end
+    if nonConsScanning then
+        AH.Print("Still scanning non-consumable prices.")
+        return
+    end
+    if nonConsReady and #nonConsQueue > 0 then
+        local entry = table.remove(nonConsQueue, 1)
+        local bag, slot, have = FindBagSlot(entry.itemId, entry.stack)
+        if not bag then
+            AH.Print("Could not find " .. (entry.name or "item") .. " in your bags.")
+            UpdateNonConsStatus()
+            return
+        end
+        local stack = entry.stack or 1
+        if have < stack then stack = have end
+        local duration = Options().duration or 2
+        local buyout = entry.buyout or math.floor((entry.unitPrice or 0) * stack + 0.5)
+        ClearCursor()
+        PickupContainerItem(bag, slot)
+        ClickAuctionSellItemButton()
+        StartAuction(buyout, buyout, duration, stack, entry.stacks or 1)
+        ClearCursor()
+        AH.Print("Posted " .. (entry.link or entry.name or "item") .. " x" .. tostring(stack * (entry.stacks or 1)) .. " @ " .. AH.FormatMoney(entry.unitPrice or 0))
+        if #nonConsQueue == 0 then
+            nonConsReady = false
+            AH.Print("Non-consumable queue finished.")
+        end
+        UpdateNonConsStatus()
+        AH.SellTab_Refresh()
+        return
+    end
+
+    local eligible = CollectEligibleNonCons()
+    if #eligible == 0 then
+        AH.Print("No sellable non-consumable items in your bags.")
+        return
+    end
+    local names = {}
+    for _, item in ipairs(eligible) do
+        names[#names + 1] = item.name
+    end
+    nonConsScanning = true
+    nonConsReady = false
+    nonConsQueue = {}
+    UpdateNonConsStatus()
+    local liveMins = {}
+    AH.StartQueueScan(names, function(name, auctions)
+        local best = LowestUnit(auctions)
+        if best and best > 0 then
+            liveMins[name] = best
+            for _, item in ipairs(eligible) do
+                if item.name == name then
+                    liveMins[item.itemId] = best
+                end
+            end
+        end
+    end, function()
+        nonConsScanning = false
+        nonConsQueue = AH.BuildNonConsumablePostQueue(eligible, function(item)
+            return PriceForItem(item, liveMins)
+        end, Options())
+        nonConsReady = #nonConsQueue > 0
+        if nonConsReady then
+            AH.Print("Non-consumable queue ready. Click Post Non-Cons to post the next item.")
+        else
+            AH.Print("No priced non-consumables to post.")
+        end
+        UpdateNonConsStatus()
+    end)
+end
+
 function AH.SellTab_Refresh()
     if not AH.ui or not AH.ui.sell then return end
     RefreshBagList()
     AH.SellTab_RefreshCompeting()
     AH.SellTab_RefreshLabels()
     AH.SellTab_UpdateMoney()
+    UpdateNonConsStatus()
 end
 
 function AH.SellTab_Show()

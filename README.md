@@ -151,6 +151,7 @@ Auction House helper for Warmane. `GokoxAH` is a tiny always-loaded stub (toolti
 - Per-realm, per-faction price history: min buyout, % change since last scan, rolling average
 - Item tooltips show min buyout, last-scan change, market average, scan age, and vendor price
 - Fast Sell with undercut, competing auctions, deposit, and 1-click Post / Post All
+- Post Non-Cons scans and posts sellable non-consumables at a vendor-safe undercut, one hardware click per item
 - Fast Buy sorted by unit buyout, with a safety prompt above market average
 - Shopping lists with newline, comma, semicolon, and Auctionator `^List^"Item"` import
 - Cancel-Scan highlights undercut listings and cancels the next one

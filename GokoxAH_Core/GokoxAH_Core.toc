@@ -2,11 +2,12 @@
 ## Title: |cff00ccffGokox|r AH Core
 ## Notes: Load-on-demand Auction House scanner, sell/buy tools, shopping lists, cancel-scan, mats vs craft, and invest views.
 ## Author: Gokox
-## Version: 1.1
+## Version: 1.2
 ## LoadOnDemand: 1
 ## Dependencies: GokoxAH
 
 Pricing.lua
+Depth.lua
 Columns.lua
 Scanner.lua
 ShoppingImport.lua

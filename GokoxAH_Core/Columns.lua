@@ -69,6 +69,12 @@ AH.COL = {
         widths = { 108, 194, 114, 114, 80 },
         hideIcon = true,
     },
+    investResets = {
+        header = { 28, 252, 326, 450, 574 },
+        row    = { 28, 252, 326, 450, 574 },
+        widths = { 220, 70, 120, 120, 180 },
+        hideIcon = false,
+    },
 }
 
 function AH.ColumnLayoutsAligned(layout)

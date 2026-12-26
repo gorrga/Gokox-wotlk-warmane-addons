@@ -20,6 +20,7 @@ local scanner = {
     collected = 0,
     map = {},
     queue = {},
+    depthAcc = {},
     queueIndex = 0,
     currentName = nil,
     exact = true,
@@ -85,6 +86,16 @@ local function HarvestList(intoMap, intoAuctions)
         if itemId and count > 0 and buyout > 0 then
             local unit = buyout / count
             n = n + 1
+            if AH.AccumulateDepth then
+                AH.AccumulateDepth(scanner.depthAcc, {
+                    itemId = itemId,
+                    name = name,
+                    unit = unit,
+                    count = count,
+                    buyout = buyout,
+                    owner = owner,
+                })
+            end
             if intoMap then
                 local rec = intoMap[itemId]
                 if not rec then
@@ -165,6 +176,10 @@ local function Finish(ok, err)
         local t = AH.Now and AH.Now() or 0
         local isFull = finishedMode == "full" or finishedMode == "page"
         AH.CommitScanMap(scanner.map, t, isFull)
+    end
+    if ok and scanner.depthAcc and AH.FinalizeDepth and AH.CommitDepthMap then
+        local t = AH.Now and AH.Now() or 0
+        AH.CommitDepthMap(AH.FinalizeDepth(scanner.depthAcc), t)
     end
     local cb = scanner.onDone
     scanner.onDone = nil
@@ -328,6 +343,7 @@ local function Begin(mode, onDone)
     scanner.waiting = false
     scanner.mode = mode
     scanner.map = {}
+    scanner.depthAcc = {}
     scanner.auctions = {}
     scanner.onDone = onDone
     scanner.needSend = false

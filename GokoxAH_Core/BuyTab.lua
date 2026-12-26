@@ -104,7 +104,60 @@ function AH.BuyTab_Search(text)
     AH.StartItemScan(text, function(_, auctions)
         results = auctions or {}
         RefreshResults()
+        AH.BuyTab_RefreshDepth()
     end)
+end
+
+local function CurrentScanItem()
+    if results[1] then
+        return results[1].itemId, results[1].name
+    end
+    local ui = AH.ui and AH.ui.buy
+    local name = ui and ui.searchBox and AH.Trim(ui.searchBox:GetText() or "")
+    if name and name ~= "" then
+        local rec, id = AH.LookupByName(name)
+        return id, name, rec
+    end
+    return nil
+end
+
+function AH.BuyTab_RefreshDepth()
+    local ui = AH.ui and AH.ui.buy
+    if not ui or not ui.depthSupply then return end
+    local itemId, name = CurrentScanItem()
+    local snap = itemId and AH.GetDepth(itemId)
+    if not snap and results[1] and AH.BuildDepthFromListings then
+        local built = AH.BuildDepthFromListings(results)
+        snap = itemId and built[itemId]
+    end
+    if not snap then
+        ui.depthSupply:SetText("|cff8b93a3Supply: scan an item to see market depth|r")
+        ui.depthReset:SetText("")
+        return
+    end
+    ui.depthSupply:SetText(string.format("Supply: %d units, %d sellers", snap.totalQty or 0, snap.sellers or 0))
+    local rec = itemId and AH.GetItemRecord(itemId)
+    local custom = ui.depthTarget and AH.ParseMoney(ui.depthTarget:GetText() or "")
+    local calc
+    if custom and custom > 0 then
+        calc = AH.CalcReset(snap.tiers, custom)
+    else
+        calc = AH.FindBestReset(snap.tiers, rec and rec.avgPrice)
+    end
+    if not calc or (calc.unitsToBuy or 0) <= 0 then
+        ui.depthReset:SetText("|cff8b93a3No reset below that target.|r")
+        return
+    end
+    local profitColor = (calc.netProfit or 0) >= 0 and "|cff3ddc6a" or "|cffff5555"
+    ui.depthReset:SetText(string.format(
+        "Reset -> %s: buy %d for %s | Est. net %s%s|r (%+.0f%%)",
+        AH.FormatMoney(calc.newFloor or calc.targetPrice or 0),
+        calc.unitsToBuy or 0,
+        AH.FormatMoney(calc.totalCost or 0),
+        profitColor,
+        AH.FormatMoney(math.abs(calc.netProfit or 0)),
+        calc.roiPct or 0
+    ))
 end
 
 local function CurrentList()
@@ -252,8 +305,33 @@ function AH.BuyTab_Create(parent)
     local warn = pane:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     warn:SetPoint("LEFT", buyBtn, "RIGHT", 10, 0)
 
+    local depth = CreateFrame("Frame", nil, pane)
+    depth:SetPoint("TOPLEFT", 0, -28)
+    depth:SetPoint("TOPRIGHT", pane, "TOPRIGHT", -280, -28)
+    depth:SetHeight(50)
+    AH.Paint(depth, 0.07, 0.08, 0.12, 0.92, 0.22, 0.25, 0.32, 0.9)
+    local depthSupply = depth:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    depthSupply:SetPoint("TOPLEFT", 8, -6)
+    depthSupply:SetText("|cff8b93a3Supply: scan an item to see market depth|r")
+    local depthReset = depth:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    depthReset:SetPoint("TOPLEFT", 8, -26)
+    depthReset:SetPoint("RIGHT", depth, "RIGHT", -150, 0)
+    depthReset:SetJustifyH("LEFT")
+    local targetLabel = depth:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    targetLabel:SetPoint("TOPRIGHT", -118, -8)
+    targetLabel:SetText("Target")
+    local depthTarget = AH.MakeEdit(depth, 100)
+    depthTarget:SetPoint("TOPRIGHT", -8, -22)
+    depthTarget:SetScript("OnEnterPressed", function(self)
+        self:ClearFocus()
+        AH.BuyTab_RefreshDepth()
+    end)
+    depthTarget:SetScript("OnEditFocusLost", function()
+        AH.BuyTab_RefreshDepth()
+    end)
+
     local left = CreateFrame("Frame", nil, pane)
-    left:SetPoint("TOPLEFT", 0, -30)
+    left:SetPoint("TOPLEFT", 0, -84)
     left:SetPoint("BOTTOMLEFT", 0, 0)
     left:SetPoint("RIGHT", pane, "RIGHT", -280, 0)
     AH.Paint(left, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
@@ -270,7 +348,7 @@ function AH.BuyTab_Create(parent)
     resultEmpty:SetText("|cff8b93a3Search an item. Results sort by unit buyout.|r")
 
     local right = CreateFrame("Frame", nil, pane)
-    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 8, 0)
+    right:SetPoint("TOPLEFT", left, "TOPRIGHT", 8, 54)
     right:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(right, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
 
@@ -419,6 +497,9 @@ function AH.BuyTab_Create(parent)
     AH.ui.buy = {
         pane = pane,
         searchBox = searchBox,
+        depthSupply = depthSupply,
+        depthReset = depthReset,
+        depthTarget = depthTarget,
         resultChild = resultChild,
         resultEmpty = resultEmpty,
         listChild = listChild,
@@ -438,6 +519,8 @@ function AH.BuyTab_Prefill(name)
         AH.ui.buy.searchBox:SetText(name)
         if AH.IsAuctionHouseOpen() then
             AH.BuyTab_Search(name)
+        else
+            AH.BuyTab_RefreshDepth()
         end
     end
 end
@@ -448,6 +531,7 @@ function AH.BuyTab_Refresh()
     RefreshResults()
     RefreshLists()
     AH.BuyTab_RefreshItems()
+    AH.BuyTab_RefreshDepth()
 end
 
 function AH.BuyTab_Show()

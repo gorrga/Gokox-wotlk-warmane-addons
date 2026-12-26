@@ -10,7 +10,7 @@ local AH = GokoxAH
 
 local ADDON_NAME = "GokoxAH"
 local CORE = "GokoxAH_Core"
-local VERSION = "1.1"
+local VERSION = "1.2"
 local HISTORY_LEN = 14
 
 AH.VERSION = VERSION
@@ -163,11 +163,12 @@ function AH.GetRealmDB()
     local key = AH.RealmKey()
     local realm = GokoxAHDB.realms[key]
     if type(realm) ~= "table" then
-        realm = { items = {}, lastFullScan = 0, changeLog = {} }
+        realm = { items = {}, lastFullScan = 0, changeLog = {}, depth = {} }
         GokoxAHDB.realms[key] = realm
     end
     if type(realm.items) ~= "table" then realm.items = {} end
     if type(realm.changeLog) ~= "table" then realm.changeLog = {} end
+    if type(realm.depth) ~= "table" then realm.depth = {} end
     return realm, key
 end
 

@@ -5,7 +5,7 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local VERSION = AH.VERSION or "1.1"
+local VERSION = AH.VERSION or "1.2"
 local DEFAULT_W, DEFAULT_H = 980, 620
 local MIN_W, MIN_H = 820, 480
 local MAX_W, MAX_H = 1280, 860
@@ -289,7 +289,7 @@ local function CreateMainFrame()
 
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("LEFT", 10, 0)
-    title:SetText("Gokox AH v1.1")
+    title:SetText("Gokox AH v1.2")
     title:SetTextColor(0.78, 0.86, 1.0)
 
     local ver = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

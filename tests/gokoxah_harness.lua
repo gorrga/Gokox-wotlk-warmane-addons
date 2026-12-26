@@ -27,6 +27,7 @@ function UnitFactionGroup() return "Alliance" end
 function time() return 1700000000 end
 
 dofile("GokoxAH_Core/Pricing.lua")
+dofile("GokoxAH_Core/Depth.lua")
 dofile("GokoxAH_Core/Columns.lua")
 dofile("GokoxAH_Core/ShoppingImport.lua")
 
@@ -38,11 +39,12 @@ function AH.GetRealmDB()
     local key = "Icecrown-Alliance"
     local realm = GokoxAHDB.realms[key]
     if type(realm) ~= "table" then
-        realm = { items = {}, lastFullScan = 0, changeLog = {} }
+        realm = { items = {}, lastFullScan = 0, changeLog = {}, depth = {} }
         GokoxAHDB.realms[key] = realm
     end
     realm.items = realm.items or {}
     realm.changeLog = realm.changeLog or {}
+    realm.depth = realm.depth or {}
     return realm, key
 end
 
@@ -235,6 +237,86 @@ ok(AH.COL.sellComp.row[3] == AH.COL.sellComp.header[3], "competing Buyout row ma
 ok((AH.COL.sellComp.row[3] - AH.COL.sellComp.row[2]) >= 110, "competing Unit/Buyout have room for gold strings")
 ok(AH.COL.sellBag.row[4] + AH.COL.sellBag.widths[4] <= AH.COL.sellBag.clipRight, "bag % column fits in the scroll area")
 ok(AH.COL.sellBag.header[4] == 300, "bag % header sits inside the pane")
+ok(AH.COL.investResets ~= nil, "invest reset layout exists")
+ok(AH.COL.investResets.header[1] == AH.COL.investResets.row[1], "reset Item header matches row")
+
+---------------------------------------------------------------------------
+-- Market depth aggregation and reset calculator
+---------------------------------------------------------------------------
+local listings = {
+    { itemId = 2589, name = "Linen Cloth", unit = 100, count = 5, buyout = 500, owner = "Ann" },
+    { itemId = 2589, name = "Linen Cloth", unit = 100, count = 3, buyout = 300, owner = "Bob" },
+    { itemId = 2589, name = "Linen Cloth", unit = 150, count = 10, buyout = 1500, owner = "Ann" },
+    { itemId = 2589, name = "Linen Cloth", unit = 200, count = 4, buyout = 800, owner = "Cara" },
+}
+local depthBuilt = AH.BuildDepthFromListings(listings)
+local linen = depthBuilt[2589]
+ok(linen ~= nil, "depth snapshot built for linen")
+ok(#linen.tiers == 3, "depth aggregates three price tiers")
+ok(linen.tiers[1].unit == 100 and linen.tiers[1].qty == 8 and linen.tiers[1].count == 2, "lowest tier sums qty and auction count")
+ok(linen.tiers[2].unit == 150 and linen.tiers[2].qty == 10, "second tier qty")
+ok(linen.totalQty == 22, "totalQty sums all listed units")
+ok(linen.sellers == 3, "distinct seller count")
+
+-- Cap tiers at 25.
+local many = {}
+for i = 1, 30 do
+    many[#many + 1] = { itemId = 1, name = "Ore", unit = 100 + i, count = 1, buyout = 100 + i, owner = "A" }
+end
+local capped = AH.BuildDepthFromListings(many)[1]
+ok(#capped.tiers == 25, "depth tiers cap at 25")
+ok(capped.tiers[1].unit == 101, "capped tiers keep the cheapest walls")
+
+local reset = AH.CalcReset(linen.tiers, 150)
+ok(reset.unitsToBuy == 8, "CalcReset buys units strictly below target")
+ok(reset.totalCost == 800, "CalcReset totalCost is exact copper")
+ok(reset.newFloor == 150, "CalcReset newFloor is the next tier")
+ok(reset.netRevenue == math.floor(8 * 150 * 0.95), "CalcReset netRevenue applies 5% AH cut")
+ok(reset.netProfit == reset.netRevenue - 800, "CalcReset netProfit")
+ok(almost(reset.roiPct, (reset.netProfit / 800) * 100), "CalcReset roiPct")
+
+local best = AH.FindBestReset(linen.tiers, 180)
+ok(best ~= nil, "FindBestReset detects a natural wall")
+ok(best.unitsToBuy > 0 and best.netProfit > 0, "best reset is profitable")
+ok(best.roiPct >= 15, "best reset meets 15% ROI floor")
+ok(best.newFloor == 150 or best.newFloor == 180 or best.newFloor == 200, "best reset lands on a wall or average")
+
+-- Unprofitable / thick walls should be rejected.
+local thick = {
+    { unit = 100, qty = 80, count = 8, cost = 8000 },
+    { unit = 110, qty = 80, count = 8, cost = 8800 },
+}
+ok(AH.FindBestReset(thick, 110) == nil, "FindBestReset skips thick unattractive walls")
+
+local depthMap = {
+    ["2589"] = linen,
+    ["2592"] = {
+        name = "Wool Cloth",
+        totalQty = 6,
+        sellers = 1,
+        tiers = {
+            { unit = 200000, qty = 2, count = 1, cost = 400000 },
+            { unit = 400000, qty = 4, count = 1, cost = 1600000 },
+        },
+    },
+}
+local allResets = AH.CollectResets(depthMap, {}, nil)
+ok(#allResets >= 1, "CollectResets finds at least one reset")
+local cheap = AH.CollectResets(depthMap, {}, 1000000) -- 100g
+for _, row in ipairs(cheap) do
+    ok(row.totalCost <= 1000000, "max-budget filter keeps only affordable resets")
+end
+
+-- Wool reset: buy 2 at 20g = 40g, floor 40g, revenue floor(2*400000*0.95)=760000, profit 360000, ROI 90%.
+local woolReset = AH.CalcReset(depthMap["2592"].tiers, 400000)
+ok(woolReset.totalCost == 400000, "wool reset cost is 40g")
+local under40g = AH.CollectResets({ ["2592"] = depthMap["2592"] }, {}, 300000)
+ok(#under40g == 0, "budget below reset cost filters the wool reset out")
+local over40g = AH.CollectResets({ ["2592"] = depthMap["2592"] }, {}, 500000)
+ok(#over40g == 1 and over40g[1].name == "Wool Cloth", "budget above reset cost keeps the wool reset")
+
+ok(AH.ParseMoney("8g 50s") == 85000, "ParseMoney gold/silver")
+ok(AH.ParseMoney("8.5") == 85000, "ParseMoney decimal gold")
 
 ---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs
@@ -263,6 +345,7 @@ end
 local files = {
     "GokoxAH/GokoxAH.lua",
     "GokoxAH_Core/Pricing.lua",
+    "GokoxAH_Core/Depth.lua",
     "GokoxAH_Core/Columns.lua",
     "GokoxAH_Core/Scanner.lua",
     "GokoxAH_Core/ShoppingImport.lua",

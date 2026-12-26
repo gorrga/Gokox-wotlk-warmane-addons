@@ -5,8 +5,9 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local view = "dips" -- dips | vendor | changes | log
+local view = "dips" -- dips | vendor | changes | log | resets
 local changeMode = "all" -- drops | spikes | all
+local resetBudget = 0 -- 0 = all, else copper cap
 local rows = {}
 local current = {}
 local clearArmed = false
@@ -41,6 +42,7 @@ end
 local function ActiveLayout()
     if view == "changes" then return AH.COL.investChanges end
     if view == "log" then return AH.COL.investLog end
+    if view == "resets" then return AH.COL.investResets end
     return AH.COL.invest
 end
 
@@ -58,6 +60,12 @@ local function ShowHeader()
         if ui.headers.invest then ui.headers.invest:Show() end
         if ui.headers.changes then ui.headers.changes:Hide() end
         if ui.headers.log then ui.headers.log:Hide() end
+        if ui.headers.resets then ui.headers.resets:Hide() end
+    elseif view == "resets" then
+        if ui.headers.invest then ui.headers.invest:Hide() end
+        if ui.headers.changes then ui.headers.changes:Hide() end
+        if ui.headers.log then ui.headers.log:Hide() end
+        if ui.headers.resets then ui.headers.resets:Show() end
     end
 end
 
@@ -72,12 +80,27 @@ function AH.InvestTab_Refresh()
         current = AH.RankBiggestChanges(realm.items, changeMode)
     elseif view == "log" then
         current = AH.ChangeLogNewestFirst(realm.changeLog)
+    elseif view == "resets" then
+        current = AH.CollectResets(realm.depth, realm.items, resetBudget > 0 and resetBudget or nil)
     else
         current = found.dips
     end
     if ui.pills then
         for key, pill in pairs(ui.pills) do
             if key == view then
+                AH.Paint(pill, 0.10, 0.22, 0.20, 0.98, 0.28, 0.72, 0.58, 0.95)
+            else
+                AH.Paint(pill, 0.09, 0.11, 0.15, 0.95, 0.22, 0.25, 0.32, 0.95)
+            end
+        end
+    end
+    if ui.budgetPills then
+        for key, pill in pairs(ui.budgetPills) do
+            if view == "resets" then pill:Show() else pill:Hide() end
+            local active = (key == "all" and resetBudget == 0)
+                or (key == "100" and resetBudget == 1000000)
+                or (key == "500" and resetBudget == 5000000)
+            if active then
                 AH.Paint(pill, 0.10, 0.22, 0.20, 0.98, 0.28, 0.72, 0.58, 0.95)
             else
                 AH.Paint(pill, 0.09, 0.11, 0.15, 0.95, 0.22, 0.25, 0.32, 0.95)
@@ -147,6 +170,14 @@ function AH.InvestTab_Refresh()
             row.cols[3]:SetText(AH.FormatMoney(entry.newPrice or entry.currentMin or 0))
             row.cols[4]:SetText(AH.FormatDelta(entry.deltaPct, false))
             row.cols[5]:SetText(FormatStamp(entry.time))
+        elseif view == "resets" then
+            row.cols[1]:SetText(entry.name or ("item:" .. tostring(id or "?")))
+            row.cols[2]:SetText(tostring(entry.unitsToBuy or 0))
+            row.cols[3]:SetText(AH.FormatMoney(entry.totalCost or 0))
+            row.cols[4]:SetText(AH.FormatMoney(entry.newFloor or 0))
+            local profit = entry.netProfit or 0
+            local color = profit >= 0 and "|cff3ddc6a" or "|cffff5555"
+            row.cols[5]:SetText(string.format("%s%s|r (%.0f%%)", color, AH.FormatMoney(math.abs(profit)), entry.roiPct or 0))
         else
             row.cols[1]:SetText(entry.name or ("item:" .. tostring(id or "?")))
             row.cols[2]:SetText(AH.FormatMoney(entry.currentMin or 0))
@@ -188,6 +219,8 @@ function AH.InvestTab_Refresh()
                 ui.empty:SetText("|cff8b93a3No price changes recorded yet. Scan the AH to start the log.|r")
             elseif view == "changes" then
                 ui.empty:SetText("|cff8b93a3No price changes from the last scan yet.|r")
+            elseif view == "resets" then
+                ui.empty:SetText("|cff8b93a3No affordable resets in the last depth snapshot.|r")
             else
                 ui.empty:SetText("|cff8b93a3Run a full scan to surface dips and vendor flips.|r")
             end
@@ -214,13 +247,14 @@ function AH.InvestTab_Create(parent)
         pills[key] = b
         return b
     end
-    Pill("dips", "Dips (< Avg)", 0, 110)
-    Pill("vendor", "Vendor Flips", 116, 110)
-    Pill("changes", "Biggest Changes", 232, 130)
-    Pill("log", "Price Log", 368, 90)
+    Pill("dips", "Dips (< Avg)", 0, 100)
+    Pill("vendor", "Vendor Flips", 106, 100)
+    Pill("changes", "Biggest Changes", 212, 120)
+    Pill("log", "Price Log", 338, 84)
+    Pill("resets", "Resets", 428, 72)
 
     local minus = AH.MakeButton(pane, "-", 22)
-    minus:SetPoint("TOPLEFT", 468, 0)
+    minus:SetPoint("TOPLEFT", 510, 0)
     minus:SetScript("OnClick", function()
         AH.InitDB()
         local t = Threshold() - 5
@@ -255,6 +289,24 @@ function AH.InvestTab_Create(parent)
     ChangePill("spikes", "Biggest Spikes", 116)
     ChangePill("all", "All Moves", 232)
 
+    local budgetPills = {}
+    local function BudgetPill(key, text, x, copper)
+        local b = AH.MakeButton(pane, text, 80)
+        b:SetPoint("TOPLEFT", x, -26)
+        b:SetScript("OnClick", function()
+            resetBudget = copper
+            AH.InvestTab_Refresh()
+        end)
+        budgetPills[key] = b
+        return b
+    end
+    BudgetPill("all", "All", 0, 0)
+    BudgetPill("100", "<= 100g", 86, 1000000)
+    BudgetPill("500", "<= 500g", 172, 5000000)
+    budgetPills.all:Hide()
+    budgetPills["100"]:Hide()
+    budgetPills["500"]:Hide()
+
     local clearBtn = AH.MakeButton(pane, "Clear Log", 100)
     clearBtn:SetPoint("TOPLEFT", 0, -26)
     clearBtn:SetScript("OnClick", function(self)
@@ -279,8 +331,10 @@ function AH.InvestTab_Create(parent)
     headers.invest = AH.MakeHeader(body, { "Item", "Now", "Ref", "Delta / Profit", "Note" }, AH.COL.invest.header)
     headers.changes = AH.MakeHeader(body, { "Item", "Old Price", "New Price", "Change (%)", "Time" }, AH.COL.investChanges.header)
     headers.log = AH.MakeHeader(body, { "Time", "Item", "Old Price", "New Price", "Change (%)" }, AH.COL.investLog.header)
+    headers.resets = AH.MakeHeader(body, { "Item", "Buy Qty", "Reset Cost", "New Floor", "Est. Profit (ROI%)" }, AH.COL.investResets.header)
     headers.changes:Hide()
     headers.log:Hide()
+    headers.resets:Hide()
 
     local scroll = CreateFrame("ScrollFrame", "GokoxAHInvestScroll", body, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 0, -20)
@@ -298,6 +352,7 @@ function AH.InvestTab_Create(parent)
         child = child,
         pills = pills,
         changePills = changePills,
+        budgetPills = budgetPills,
         thresh = thresh,
         empty = empty,
         headers = headers,

@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r Boss Guide
+## Notes: Lightweight loader for the ICC / Ruby Sanctum boss guide. Loads the core in those raids or on /gbg.
+## Author: Gokox
+## Version: 1.2.1
+## OptionalDeps: DBM-Core
+## SavedVariables: GokoxBossGuideDB
+
+Loader.lua

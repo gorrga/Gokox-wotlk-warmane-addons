@@ -115,6 +115,48 @@ LFM raid chat browser. `GokoxRaidBrowser_Main` is Load on Demand and loads the f
 - `/mrb reset` — restore the default window size
 - `/mrb debug` — toggle skipped-chat debug messages
 
+### GokoxBossGuide (v1.2.1)
+
+ICC and Ruby Sanctum boss overviews for **10N**, **10H**, **25N**, and **25H**. `GokoxBossGuide` is a tiny always-loaded stub. `GokoxBossGuide_Core` is Load on Demand and loads when you open the guide, click the minimap button, or enter Icecrown Citadel or The Ruby Sanctum. Keep both folders enabled.
+
+**Features**
+- Overviews for all 12 Icecrown Citadel bosses and Halion
+- Hit values, debuffs, phase triggers, and a fight timeline for each difficulty
+- Compact semi-transparent table with role badges, spell icons, and hover tooltips
+- Click the summary, timeline, or a phase header to post it to raid
+- Shift-click an ability to link the spell; right-click posts a callout; Ctrl+Right-click sends a raid warning
+- Optional DBM-Core sync for pull, wipe, kill, announce, and timer events
+- The guide does not open by itself on pull, target change, or zone enter
+
+**Slash commands**
+- `/gbg` — toggle the guide
+- `/gbg show` or `/gbg hide`
+- `/gbg lock` — lock or unlock the frame
+- `/gbg reset` — reset position and size
+- `/gbg live` — toggle the live DBM strip
+- `/gbg auto` — resync difficulty from the instance
+- `/gbg minimap` — show or hide the minimap button
+- `/gbg 10n`, `/gbg 10h`, `/gbg 25n`, `/gbg 25h`
+- `/gbg marrowgar` — open a boss by name or short alias
+- `/gokoxboss` or `/gokoxbossguide`
+
+See `GokoxBossGuide/README.txt` for install notes and chat shortcuts.
+
+### GokoxHub (v1.1)
+
+One draggable minimap folder for Gokox addons. Left-click opens a list of installed Gokox addons and launches each one through its own slash command. Right-click drag moves the icon.
+
+**Features**
+- Single minimap button that can hide the other Gokox minimap buttons
+- Loads Load on Demand cores such as `GokoxBossGuide_Core` when you launch that addon
+- Resizable window; position and size are saved
+
+**Slash commands**
+- `/ghub` or `/gokoxhub` — toggle the addon folder
+- `/ghub minimap` — show or hide the minimap button
+- `/ghub reset` — reset the minimap icon and window
+- `/ghub help` — list commands
+
 ## Installation (WotLK 3.3.5a)
 
 1. Download or clone this repository.
@@ -134,7 +176,10 @@ LFM raid chat browser. `GokoxRaidBrowser_Main` is Load on Demand and loads the f
    World of Warcraft/Interface/AddOns/GokoxDeathRecap_UI/GokoxDeathRecap_UI.toc
    World of Warcraft/Interface/AddOns/GokoxRaidBrowser/GokoxRaidBrowser.toc
    World of Warcraft/Interface/AddOns/GokoxRaidBrowser_Main/GokoxRaidBrowser_Main.toc
+   World of Warcraft/Interface/AddOns/GokoxBossGuide/GokoxBossGuide.toc
+   World of Warcraft/Interface/AddOns/GokoxBossGuide_Core/GokoxBossGuide_Core.toc
+   World of Warcraft/Interface/AddOns/GokoxHub/GokoxHub.toc
    ```
 
 3. Restart the game, or type `/reload` if the folders were already present.
-4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`) enabled.
+4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`, `GokoxBossGuide_Core`) enabled.

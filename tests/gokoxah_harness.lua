@@ -1,0 +1,402 @@
+--[[
+  Lua 5.1 harness for GokoxAH pricing, shopping import, craft profit, invest detection.
+  Run from repo root: lua5.1 tests/gokoxah_harness.lua
+]]
+
+local failed = 0
+local passed = 0
+
+local function ok(cond, msg)
+    if cond then
+        passed = passed + 1
+    else
+        failed = failed + 1
+        io.stderr:write("FAIL: " .. tostring(msg) .. "\n")
+    end
+end
+
+local function almost(a, b, eps)
+    eps = eps or 0.0001
+    return math.abs((a or 0) - (b or 0)) <= eps
+end
+
+-- Minimal stub so Pricing / ShoppingImport can InitDB if they want to.
+GokoxAHDB = { realms = {}, crafts = {}, shoppingLists = {}, options = {} }
+function GetRealmName() return "Icecrown" end
+function UnitFactionGroup() return "Alliance" end
+function time() return 1700000000 end
+
+dofile("GokoxAH_Core/Pricing.lua")
+dofile("GokoxAH_Core/Depth.lua")
+dofile("GokoxAH_Core/Columns.lua")
+dofile("GokoxAH_Core/ShoppingImport.lua")
+dofile("GokoxAH_Core/SellTab.lua")
+
+local AH = GokoxAH
+ok(AH ~= nil, "GokoxAH table exists")
+
+function AH.GetRealmDB()
+    GokoxAHDB.realms = GokoxAHDB.realms or {}
+    local key = "Icecrown-Alliance"
+    local realm = GokoxAHDB.realms[key]
+    if type(realm) ~= "table" then
+        realm = { items = {}, lastFullScan = 0, changeLog = {}, depth = {} }
+        GokoxAHDB.realms[key] = realm
+    end
+    realm.items = realm.items or {}
+    realm.changeLog = realm.changeLog or {}
+    realm.depth = realm.depth or {}
+    return realm, key
+end
+
+---------------------------------------------------------------------------
+-- Price snapshot, deltaPct, rolling average
+---------------------------------------------------------------------------
+local item = {}
+AH.ApplyItemSnapshot(item, { currentMin = 10000, numAuctions = 4, lastScanTime = 100, name = "Linen Cloth", vendorPrice = 13 })
+ok(item.currentMin == 10000, "first snapshot stores currentMin")
+ok(item.prevMin == nil, "first snapshot has no prevMin")
+ok(item.deltaPct == nil, "first snapshot deltaPct is nil (new)")
+ok(item.avgPrice == 10000, "first snapshot avg is the price")
+ok(item.minSeen == 10000 and item.maxSeen == 10000, "min/max seen start at first price")
+ok(#item.history == 1, "history has one snapshot")
+
+AH.ApplyItemSnapshot(item, { currentMin = 11200, numAuctions = 3, lastScanTime = 200 })
+ok(item.prevMin == 10000, "second snapshot stores prevMin")
+ok(almost(item.deltaPct, 12), "deltaPct +12% from last scan")
+ok(almost(item.avgPrice, 10600), "rolling average of 10000 and 11200")
+
+AH.ApplyItemSnapshot(item, { currentMin = 9184, numAuctions = 5, lastScanTime = 300 })
+ok(almost(item.deltaPct, ((9184 - 11200) / 11200) * 100), "deltaPct drop from last scan")
+ok(item.minSeen == 9184, "minSeen updates on a new low")
+ok(item.maxSeen == 11200, "maxSeen keeps the high")
+
+-- Fill history past 14 and confirm the window rolls.
+local roll = {}
+for i = 1, 16 do
+    AH.ApplyItemSnapshot(roll, { currentMin = 1000 + i, lastScanTime = i })
+end
+ok(#roll.history == 14, "history keeps the last 14 snapshots")
+ok(roll.history[1] == 1003, "oldest kept snapshot is scan 3")
+ok(roll.history[14] == 1016, "newest snapshot is scan 16")
+local expectAvg = 0
+for i = 3, 16 do expectAvg = expectAvg + (1000 + i) end
+expectAvg = expectAvg / 14
+ok(almost(roll.avgPrice, expectAvg), "rolling average uses the last 14 snapshots")
+
+ok(AH.DeltaPct(80, 100) == -20, "DeltaPct helper -20%")
+ok(AH.RollingAverage({ 10, 20, 30 }) == 20, "RollingAverage helper")
+
+---------------------------------------------------------------------------
+-- Shopping list importer
+---------------------------------------------------------------------------
+local name, items = AH.ParseShoppingImport("Linen Cloth\nWool Cloth\nSilk Cloth")
+ok(#items == 3, "newline import count")
+ok(items[1] == "Linen Cloth" and items[3] == "Silk Cloth", "newline import names")
+
+name, items = AH.ParseShoppingImport("Linen Cloth, Wool Cloth, Silk Cloth")
+ok(#items == 3, "comma import count")
+ok(items[2] == "Wool Cloth", "comma import names")
+
+name, items = AH.ParseShoppingImport('^Raid Mats^"Linen Cloth"^"Wool Cloth"^"Silk Cloth"')
+ok(name == "Raid Mats", "Auctionator caret list name")
+ok(#items == 3 and items[1] == "Linen Cloth", "Auctionator caret items")
+
+name, items = AH.ParseShoppingImport("Raid Mats;Linen Cloth;Wool Cloth;Silk Cloth")
+ok(name == "Raid Mats", "semicolon list name")
+ok(#items == 3 and items[3] == "Silk Cloth", "semicolon items")
+
+local exported = AH.ExportShoppingList({ name = "Raid Mats", items = { "Linen Cloth", "Wool Cloth" } })
+ok(exported == '^Raid Mats^"Linen Cloth"^"Wool Cloth"', "export Auctionator string")
+
+ok(AH.STARTER_LISTS[1].name == "Classic Week 1 Mats", "starter list Classic Week 1 Mats")
+ok(AH.STARTER_LISTS[2].name == "WotLK Raid Consumes", "starter list WotLK Raid Consumes")
+
+---------------------------------------------------------------------------
+-- Mats vs Craft profit after 5% AH cut
+---------------------------------------------------------------------------
+-- 10 linen at 100c = 1000c mats. Crafted bolt sells for 2000c, 1 made.
+-- Net after 5% = 1900. Profit = 900. Margin = 90%.
+local craft = AH.ComputeCraftProfit(1000, 2000, 1)
+ok(craft.matsCost == 1000, "craft mats cost")
+ok(almost(craft.netSale, 1900), "craft net sale after 5% AH cut")
+ok(almost(craft.profit, 900), "craft net profit")
+ok(almost(craft.margin, 90), "craft margin %")
+ok(almost(craft.profitPerCraft, 900), "profit per craft")
+
+-- Recipe that makes 2: unit buyout 500, mats 400
+-- gross 1000, net 950, profit 550
+local craft2 = AH.ComputeCraftProfit(400, 500, 2)
+ok(almost(craft2.gross, 1000), "multi-make gross")
+ok(almost(craft2.netSale, 950), "multi-make net after cut")
+ok(almost(craft2.profit, 550), "multi-make profit")
+
+---------------------------------------------------------------------------
+-- Invest opportunities
+---------------------------------------------------------------------------
+local itemsDb = {
+    ["2589"] = { name = "Linen Cloth", currentMin = 70, prevMin = 100, avgPrice = 100, deltaPct = -30, vendorPrice = 13 },
+    ["2592"] = { name = "Wool Cloth", currentMin = 50, prevMin = 50, avgPrice = 52, deltaPct = 0, vendorPrice = 80 },
+    ["4306"] = { name = "Silk Cloth", currentMin = 200, prevMin = 100, avgPrice = 120, deltaPct = 100, vendorPrice = 150 },
+    ["14047"] = { name = "Runecloth", currentMin = 90, prevMin = 100, avgPrice = 95, deltaPct = -10, vendorPrice = 40 },
+}
+local found = AH.DetectInvestOpportunities(itemsDb, { dipThreshold = 20 })
+ok(#found.dips == 1 and found.dips[1].name == "Linen Cloth", "dip detected at -30% / 30% below avg")
+ok(#found.vendorFlips == 1 and found.vendorFlips[1].name == "Wool Cloth", "vendor flip when AH < vendor")
+ok(found.vendorFlips[1].profit == 30, "vendor flip profit")
+ok(#found.movers >= 2, "biggest movers include items with deltaPct")
+ok(found.movers[1].name == "Silk Cloth", "largest mover is +100% silk")
+
+-- Threshold is configurable: -10% runecloth is not a dip at 20, but is at 10.
+local found10 = AH.DetectInvestOpportunities(itemsDb, { dipThreshold = 10 })
+local sawRune = false
+for _, d in ipairs(found10.dips) do
+    if d.name == "Runecloth" then sawRune = true end
+end
+ok(sawRune, "configurable dip threshold catches -10%")
+
+---------------------------------------------------------------------------
+-- Price change log, snapshot cap, biggest changes ranking
+---------------------------------------------------------------------------
+local realm = AH.GetRealmDB()
+realm.items = {}
+realm.changeLog = {}
+
+AH.CommitItemSnapshot(2589, { currentMin = 10000, numAuctions = 4, lastScanTime = 1000, name = "Linen Cloth" })
+ok(#realm.changeLog == 0, "first scan does not log a change")
+ok(realm.items["2589"].snapshots and #realm.items["2589"].snapshots == 1, "first snapshot stored")
+
+AH.CommitItemSnapshot(2589, { currentMin = 10000, numAuctions = 4, lastScanTime = 1100, name = "Linen Cloth" })
+ok(#realm.changeLog == 0, "unchanged price is not logged")
+
+AH.CommitItemSnapshot(2589, { currentMin = 8000, numAuctions = 6, lastScanTime = 1200, name = "Linen Cloth" })
+ok(#realm.changeLog == 1, "real min-buyout change is logged")
+local entry = realm.changeLog[1]
+ok(entry.itemKey == "2589", "change log stores itemKey")
+ok(entry.name == "Linen Cloth", "change log stores name")
+ok(entry.oldPrice == 10000 and entry.newPrice == 8000, "change log stores old/new price")
+ok(entry.deltaCopper == -2000, "change log stores deltaCopper")
+ok(almost(entry.deltaPct, -20), "change log stores deltaPct")
+ok(entry.time == 1200, "change log stores timestamp")
+ok(entry.numAuctions == 6, "change log stores numAuctions")
+
+AH.CommitItemSnapshot(4306, { currentMin = 5000, numAuctions = 2, lastScanTime = 1300, name = "Silk Cloth" })
+AH.CommitItemSnapshot(4306, { currentMin = 7500, numAuctions = 2, lastScanTime = 1400, name = "Silk Cloth" })
+ok(#realm.changeLog == 2, "second item change appended")
+
+-- Cap at 500 newest entries.
+realm.changeLog = {}
+for i = 1, 520 do
+    AH.RecordPriceChange(realm, "1", "Test", 100, 100 + i, 1, i)
+end
+ok(#realm.changeLog == 500, "changeLog caps at 500")
+ok(realm.changeLog[1].time == 21, "changeLog drops the oldest entries")
+ok(realm.changeLog[500].time == 520, "changeLog keeps the newest entry")
+
+local newest = AH.ChangeLogNewestFirst(realm.changeLog)
+ok(newest[1].time == 520 and newest[#newest].time == 21, "price log displays newest first")
+
+AH.ClearChangeLog(realm)
+ok(#realm.changeLog == 0, "ClearChangeLog empties the log")
+
+-- Per-item timestamped snapshots cap at 30; rolling price history stays at 14.
+local snapItem = {}
+for i = 1, 35 do
+    AH.ApplyItemSnapshot(snapItem, { currentMin = 2000 + i, lastScanTime = 2000 + i, numAuctions = i })
+end
+ok(#snapItem.snapshots == 30, "per-item snapshots cap at 30")
+ok(snapItem.snapshots[1].price == 2006, "oldest kept snapshot is scan 6")
+ok(snapItem.snapshots[30].price == 2035, "newest snapshot is scan 35")
+ok(#snapItem.history == 14, "rolling average history stays at 14")
+
+local rankItems = {
+    ["1"] = { name = "Drop A", prevMin = 100, currentMin = 50, deltaPct = -50, lastScanTime = 10 },
+    ["2"] = { name = "Drop B", prevMin = 100, currentMin = 80, deltaPct = -20, lastScanTime = 11 },
+    ["3"] = { name = "Spike A", prevMin = 100, currentMin = 180, deltaPct = 80, lastScanTime = 12 },
+    ["4"] = { name = "Spike B", prevMin = 100, currentMin = 110, deltaPct = 10, lastScanTime = 13 },
+    ["5"] = { name = "Flat", prevMin = 100, currentMin = 100, deltaPct = 0, lastScanTime = 14 },
+}
+local drops = AH.RankBiggestChanges(rankItems, "drops")
+ok(#drops == 2 and drops[1].name == "Drop A" and drops[2].name == "Drop B", "biggest drops ranked by largest % drop")
+local spikes = AH.RankBiggestChanges(rankItems, "spikes")
+ok(#spikes == 2 and spikes[1].name == "Spike A" and spikes[2].name == "Spike B", "biggest spikes ranked by largest % spike")
+local allMoves = AH.RankBiggestChanges(rankItems, "all")
+ok(#allMoves == 4, "all moves excludes unchanged items")
+ok(allMoves[1].name == "Spike A", "all moves ranks by largest absolute % change")
+ok(allMoves[2].name == "Drop A", "all moves second is the -50% drop")
+
+---------------------------------------------------------------------------
+-- Column alignment: headers and rows share x offsets, no overlap/clip
+---------------------------------------------------------------------------
+ok(AH.COL ~= nil, "column layouts exist")
+for name, layout in pairs(AH.COL) do
+    local aligned, err = AH.ColumnLayoutsAligned(layout)
+    ok(aligned, "layout " .. name .. " aligned (" .. tostring(err) .. ")")
+end
+ok(AH.COL.sellComp.row[2] == AH.COL.sellComp.header[2], "competing Unit row matches header")
+ok(AH.COL.sellComp.row[3] == AH.COL.sellComp.header[3], "competing Buyout row matches header")
+ok((AH.COL.sellComp.row[3] - AH.COL.sellComp.row[2]) >= 110, "competing Unit/Buyout have room for gold strings")
+ok(AH.COL.sellBag.row[4] + AH.COL.sellBag.widths[4] <= AH.COL.sellBag.clipRight, "bag % column fits in the scroll area")
+ok(AH.COL.sellBag.header[4] == 300, "bag % header sits inside the pane")
+ok(AH.COL.investResets ~= nil, "invest reset layout exists")
+ok(AH.COL.investResets.header[1] == AH.COL.investResets.row[1], "reset Item header matches row")
+
+---------------------------------------------------------------------------
+-- Market depth aggregation and reset calculator
+---------------------------------------------------------------------------
+local listings = {
+    { itemId = 2589, name = "Linen Cloth", unit = 100, count = 5, buyout = 500, owner = "Ann" },
+    { itemId = 2589, name = "Linen Cloth", unit = 100, count = 3, buyout = 300, owner = "Bob" },
+    { itemId = 2589, name = "Linen Cloth", unit = 150, count = 10, buyout = 1500, owner = "Ann" },
+    { itemId = 2589, name = "Linen Cloth", unit = 200, count = 4, buyout = 800, owner = "Cara" },
+}
+local depthBuilt = AH.BuildDepthFromListings(listings)
+local linen = depthBuilt[2589]
+ok(linen ~= nil, "depth snapshot built for linen")
+ok(#linen.tiers == 3, "depth aggregates three price tiers")
+ok(linen.tiers[1].unit == 100 and linen.tiers[1].qty == 8 and linen.tiers[1].count == 2, "lowest tier sums qty and auction count")
+ok(linen.tiers[2].unit == 150 and linen.tiers[2].qty == 10, "second tier qty")
+ok(linen.totalQty == 22, "totalQty sums all listed units")
+ok(linen.sellers == 3, "distinct seller count")
+
+-- Cap tiers at 25.
+local many = {}
+for i = 1, 30 do
+    many[#many + 1] = { itemId = 1, name = "Ore", unit = 100 + i, count = 1, buyout = 100 + i, owner = "A" }
+end
+local capped = AH.BuildDepthFromListings(many)[1]
+ok(#capped.tiers == 25, "depth tiers cap at 25")
+ok(capped.tiers[1].unit == 101, "capped tiers keep the cheapest walls")
+
+local reset = AH.CalcReset(linen.tiers, 150)
+ok(reset.unitsToBuy == 8, "CalcReset buys units strictly below target")
+ok(reset.totalCost == 800, "CalcReset totalCost is exact copper")
+ok(reset.newFloor == 150, "CalcReset newFloor is the next tier")
+ok(reset.netRevenue == math.floor(8 * 150 * 0.95), "CalcReset netRevenue applies 5% AH cut")
+ok(reset.netProfit == reset.netRevenue - 800, "CalcReset netProfit")
+ok(almost(reset.roiPct, (reset.netProfit / 800) * 100), "CalcReset roiPct")
+
+local best = AH.FindBestReset(linen.tiers, 180)
+ok(best ~= nil, "FindBestReset detects a natural wall")
+ok(best.unitsToBuy > 0 and best.netProfit > 0, "best reset is profitable")
+ok(best.roiPct >= 15, "best reset meets 15% ROI floor")
+ok(best.newFloor == 150 or best.newFloor == 180 or best.newFloor == 200, "best reset lands on a wall or average")
+
+-- Unprofitable / thick walls should be rejected.
+local thick = {
+    { unit = 100, qty = 80, count = 8, cost = 8000 },
+    { unit = 110, qty = 80, count = 8, cost = 8800 },
+}
+ok(AH.FindBestReset(thick, 110) == nil, "FindBestReset skips thick unattractive walls")
+
+local depthMap = {
+    ["2589"] = linen,
+    ["2592"] = {
+        name = "Wool Cloth",
+        totalQty = 6,
+        sellers = 1,
+        tiers = {
+            { unit = 200000, qty = 2, count = 1, cost = 400000 },
+            { unit = 400000, qty = 4, count = 1, cost = 1600000 },
+        },
+    },
+}
+local allResets = AH.CollectResets(depthMap, {}, nil)
+ok(#allResets >= 1, "CollectResets finds at least one reset")
+local cheap = AH.CollectResets(depthMap, {}, 1000000) -- 100g
+for _, row in ipairs(cheap) do
+    ok(row.totalCost <= 1000000, "max-budget filter keeps only affordable resets")
+end
+
+-- Wool reset: buy 2 at 20g = 40g, floor 40g, revenue floor(2*400000*0.95)=760000, profit 360000, ROI 90%.
+local woolReset = AH.CalcReset(depthMap["2592"].tiers, 400000)
+ok(woolReset.totalCost == 400000, "wool reset cost is 40g")
+local under40g = AH.CollectResets({ ["2592"] = depthMap["2592"] }, {}, 300000)
+ok(#under40g == 0, "budget below reset cost filters the wool reset out")
+local over40g = AH.CollectResets({ ["2592"] = depthMap["2592"] }, {}, 500000)
+ok(#over40g == 1 and over40g[1].name == "Wool Cloth", "budget above reset cost keeps the wool reset")
+
+ok(AH.ParseMoney("8g 50s") == 85000, "ParseMoney gold/silver")
+ok(AH.ParseMoney("8.5") == 85000, "ParseMoney decimal gold")
+
+---------------------------------------------------------------------------
+-- Non-consumable sell queue: filters + vendor-safe undercut
+---------------------------------------------------------------------------
+ok(AH.IsEligibleNonConsumable({ itemId = 1, name = "Dreamfoil", itemType = "Trade Goods", rarity = 1 }) == true, "trade goods are eligible")
+ok(AH.IsEligibleNonConsumable({ itemId = 2, name = "Flask", itemType = "Consumable", rarity = 1 }) == false, "consumables are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 3, name = "Broken Fang", itemType = "Miscellaneous", rarity = 0 }) == false, "grey items are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 4, name = "Quest Note", itemType = "Quest", rarity = 1 }) == false, "quest items are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 5, name = "Bound Helm", itemType = "Armor", rarity = 3, soulbound = true }) == false, "soulbound items are excluded")
+ok(AH.IsEligibleNonConsumable({ itemId = 6, name = "BoE Chest", itemType = "Armor", rarity = 2 }) == true, "BoE gear is eligible")
+
+ok(AH.VendorSafeFloor(95) == 100, "vendor floor ceil(95/0.95) = 100")
+ok(AH.VendorSafeFloor(100) == math.ceil(100 / 0.95), "vendor floor uses ceil(vendor/0.95)")
+
+local safe = AH.SafeSellUnit(10000, 50, { undercutMode = "copper", undercutCopper = 1 })
+ok(safe == 9999, "undercut 1c from 1g market")
+local floored = AH.SafeSellUnit(80, 100, { undercutMode = "copper", undercutCopper = 1 })
+ok(floored == math.ceil(100 / 0.95), "never posts below vendor-safe floor")
+ok(floored * 0.95 >= 100, "floor still beats vendor after 5% AH cut")
+
+local bag = {
+    { itemId = 13463, name = "Dreamfoil", itemType = "Trade Goods", rarity = 1, count = 20, maxStack = 20, vendorPrice = 50 },
+    { itemId = 13446, name = "Major Healing Potion", itemType = "Consumable", rarity = 1, count = 5, maxStack = 5, vendorPrice = 100 },
+    { itemId = 7073, name = "Broken Fang", itemType = "Miscellaneous", rarity = 0, count = 8, maxStack = 10, vendorPrice = 12 },
+    { itemId = 1234, name = "Soulbound Blade", itemType = "Weapon", rarity = 3, soulbound = true, count = 1, maxStack = 1, vendorPrice = 2000 },
+    { itemId = 43102, name = "Frozen Orb", itemType = "Trade Goods", rarity = 3, count = 2, maxStack = 20, vendorPrice = 0 },
+}
+local prices = { [13463] = 12000, ["Frozen Orb"] = 500000 }
+local queue = AH.BuildNonConsumablePostQueue(bag, prices, { undercutMode = "copper", undercutCopper = 1 })
+ok(#queue == 2, "queue keeps only eligible priced non-consumables")
+ok(queue[1].name == "Dreamfoil" and queue[1].stack == 20 and queue[1].stacks == 1, "Dreamfoil posts as one stack of 20")
+ok(queue[1].unitPrice == 11999, "Dreamfoil undercuts live/saved min by 1c")
+ok(queue[1].buyout == 11999 * 20, "Dreamfoil stack buyout")
+ok(queue[2].name == "Frozen Orb" and queue[2].unitPrice == 499999, "Frozen Orb uses name price lookup and undercut")
+
+---------------------------------------------------------------------------
+-- Static scan: zero Retail / Cataclysm APIs
+---------------------------------------------------------------------------
+local forbidden = {
+    "C_AuctionHouse",
+    "C_TradeSkillUI",
+    "C_Timer",
+    "SetColorTexture",
+    "BackdropTemplate",
+}
+
+local function scanFile(path)
+    local f = io.open(path, "r")
+    if not f then
+        ok(false, "could not open " .. path)
+        return
+    end
+    local body = f:read("*a")
+    f:close()
+    for _, token in ipairs(forbidden) do
+        ok(not string.find(body, token, 1, true), path .. " must not use " .. token)
+    end
+end
+
+local files = {
+    "GokoxAH/GokoxAH.lua",
+    "GokoxAH_Core/Pricing.lua",
+    "GokoxAH_Core/Depth.lua",
+    "GokoxAH_Core/Columns.lua",
+    "GokoxAH_Core/Scanner.lua",
+    "GokoxAH_Core/ShoppingImport.lua",
+    "GokoxAH_Core/SellTab.lua",
+    "GokoxAH_Core/BuyTab.lua",
+    "GokoxAH_Core/CancelTab.lua",
+    "GokoxAH_Core/CraftTab.lua",
+    "GokoxAH_Core/InvestTab.lua",
+    "GokoxAH_Core/UI.lua",
+    "GokoxHub/GokoxHub.lua",
+}
+for _, path in ipairs(files) do
+    scanFile(path)
+end
+
+print(string.format("GokoxAH harness: %d passed, %d failed", passed, failed))
+if failed > 0 then
+    os.exit(1)
+end

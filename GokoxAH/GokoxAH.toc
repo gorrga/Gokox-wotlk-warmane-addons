@@ -1,0 +1,8 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r AH
+## Notes: Auction House prices, sell, buy, shopping lists, cancel-scan, mats vs craft, and invest. /gah
+## Author: Gokox
+## Version: 1.2
+## SavedVariables: GokoxAHDB
+
+GokoxAH.lua

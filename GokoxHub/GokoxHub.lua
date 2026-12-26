@@ -8,7 +8,7 @@ GokoxHub = GokoxHub or {}
 local Hub = GokoxHub
 
 local ADDON_NAME = "GokoxHub"
-local VERSION = "1.1"
+local VERSION = "1.2"
 local DEFAULT_ANGLE = 210
 local MINIMAP_RADIUS = 80
 local DRAG_THRESHOLD = 4
@@ -17,7 +17,7 @@ local BTN_SIZE = 44
 local ICON_SIZE = 36
 local BORDER_SIZE = 74
 local DEFAULT_MENU_W = 268
-local DEFAULT_MENU_H = 276
+local DEFAULT_MENU_H = 308
 local MIN_MENU_W = 220
 local MIN_MENU_H = 230
 local MAX_MENU_W = 480
@@ -52,6 +52,14 @@ Hub.ADDONS = {
         slash = "/glh",
         icon = "Interface\\Icons\\INV_Misc_Coin_02",
         note = "Raid loot & BiS log",
+    },
+    {
+        name = "Auction House",
+        addon = "GokoxAH",
+        lodCore = "GokoxAH_Core",
+        slash = "/gah",
+        icon = "Interface\\Icons\\INV_Misc_Coin_01",
+        note = "AH prices, craft, invest",
     },
     {
         name = "Boss Guide",

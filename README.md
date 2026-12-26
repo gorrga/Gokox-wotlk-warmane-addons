@@ -142,7 +142,31 @@ ICC and Ruby Sanctum boss overviews for **10N**, **10H**, **25N**, and **25H**. 
 
 See `GokoxBossGuide/README.txt` for install notes and chat shortcuts.
 
-### GokoxHub (v1.1)
+### GokoxAH (v1.2)
+
+Auction House helper for Warmane. `GokoxAH` is a tiny always-loaded stub (tooltips, AH button, slash). `GokoxAH_Core` is Load on Demand and loads when you open the Auction House, open a profession window, or type `/gah`. Keep both folders enabled.
+
+**Features**
+- Full AH scan (`getAll`) with a paged fallback and progress bar
+- Per-realm, per-faction price history: min buyout, % change since last scan, rolling average
+- Item tooltips show min buyout, last-scan change, market average, scan age, and vendor price
+- Fast Sell with undercut, competing auctions, deposit, and 1-click Post / Post All
+- Post Non-Cons scans and posts sellable non-consumables at a vendor-safe undercut, one hardware click per item
+- Fast Buy sorted by unit buyout, with a safety prompt above market average
+- Shopping lists with newline, comma, semicolon, and Auctionator `^List^"Item"` import
+- Cancel-Scan highlights undercut listings and cancels the next one
+- Mats vs Craft profit from the open profession window, cached per character
+- Persistent price change log (newest 500) and per-item timestamped snapshots
+- Invest views: dips vs average, vendor flips, biggest drops/spikes, price log, and market resets
+- Market depth snapshots and a reset calculator with a 5% AH cut, ROI, and max-budget filter
+
+**Slash commands**
+- `/gah` or `/gokoxah` — toggle the Auction House window
+- `/gah scan` — full scan (Auction House must be open)
+- `/gah sell`, `/gah buy`, `/gah cancel`, `/gah craft`, `/gah invest` — open that tab
+- `/gah help` — list commands
+
+### GokoxHub (v1.2)
 
 One draggable minimap folder for Gokox addons. Left-click opens a list of installed Gokox addons and launches each one through its own slash command. Right-click drag moves the icon.
 
@@ -178,8 +202,10 @@ One draggable minimap folder for Gokox addons. Left-click opens a list of instal
    World of Warcraft/Interface/AddOns/GokoxRaidBrowser_Main/GokoxRaidBrowser_Main.toc
    World of Warcraft/Interface/AddOns/GokoxBossGuide/GokoxBossGuide.toc
    World of Warcraft/Interface/AddOns/GokoxBossGuide_Core/GokoxBossGuide_Core.toc
+   World of Warcraft/Interface/AddOns/GokoxAH/GokoxAH.toc
+   World of Warcraft/Interface/AddOns/GokoxAH_Core/GokoxAH_Core.toc
    World of Warcraft/Interface/AddOns/GokoxHub/GokoxHub.toc
    ```
 
 3. Restart the game, or type `/reload` if the folders were already present.
-4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`, `GokoxBossGuide_Core`) enabled.
+4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`, `GokoxBossGuide_Core`, `GokoxAH_Core`) enabled.

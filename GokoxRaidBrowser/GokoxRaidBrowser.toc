@@ -1,6 +1,6 @@
 ## Interface: 30300
 ## Title: Gokox Raid Browser
 ## Notes: Raid LFM browser and raid comp. Type /mrb. The window loads only when you first open it.
-## Version: 8.0
+## Version: 8.1
 
 Stub.lua

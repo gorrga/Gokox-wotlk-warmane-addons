@@ -7,7 +7,7 @@ local stub = { buffer = {}, seen = 0 }
 GokoxRaidBrowserStub = stub
 
 local PATTERNS = {}
-for _, word in ipairs({ "icc", "rs", "ruby", "toc", "togc", "voa", "ulduar", "ulda", "uld", "naxx",
+for _, word in ipairs({ "icc", "lod", "rs", "ruby", "toc", "togc", "voa", "ulduar", "ulda", "uld", "naxx",
     "ony", "onyxia", "os", "eoe", "maly", "kara", "karazhan", "swp", "sunwell", "bt" }) do
     PATTERNS[#PATTERNS + 1] = "%f[%a]" .. word .. "%f[%A]"
 end

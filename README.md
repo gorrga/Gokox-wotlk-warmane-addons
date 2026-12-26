@@ -97,12 +97,12 @@ Clean death recap window. Requires **Skada** with its Deaths module enabled. `Go
 - `/gdr reset` — restore the default window size and position
 - `/testdeath` — open a sample recap so you can check the window without dying
 
-### GokoxRaidBrowser (v8.0)
+### GokoxRaidBrowser (v8.1)
 
 LFM raid chat browser. `GokoxRaidBrowser_Main` is Load on Demand and loads the first time you open the window. Keep both folders enabled. GearScore filtering works with GearScoreLite, GearScore, or a manual score.
 
 **Features**
-- Collects raid-looking LFM messages from chat
+- Collects raid-looking LFM messages from chat, including ICC ads that say `LoD` (Light of Dawn)
 - Filter by raid, search text, GearScore, role, and lockout
 - Whisper your spec, GearScore, and best matching achievement
 - **Raid Comp** tab for buff and debuff coverage in the current group

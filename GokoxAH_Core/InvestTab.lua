@@ -1,28 +1,63 @@
 --[[
-  Gokox AH Invest tab  –  dips, vendor flips, biggest movers.
+  Gokox AH Invest tab  –  dips, vendor flips, biggest changes, price log.
 ]]
 
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local view = "dips" -- dips | vendor | movers
+local view = "dips" -- dips | vendor | changes | log
+local changeMode = "all" -- drops | spikes | all
 local rows = {}
 local current = {}
+local clearArmed = false
 
 local function Threshold()
     AH.InitDB()
     return tonumber(GokoxAHDB.options.dipThreshold) or 20
 end
 
+local function FormatStamp(stamp)
+    stamp = tonumber(stamp) or 0
+    if stamp <= 0 then return "—" end
+    if date then
+        return date("%m/%d %H:%M", stamp)
+    end
+    return tostring(stamp)
+end
+
 local function JumpToBuy(entry)
     if not entry then return end
     local name = entry.name
-    if (not name or name == "") and entry.id and GetItemInfo then
-        name = GetItemInfo(entry.id)
+    local id = entry.id or tonumber(entry.itemKey)
+    if (not name or name == "") and id and GetItemInfo then
+        name = GetItemInfo(id)
     end
     if AH.ShowTab then AH.ShowTab("buy") end
     if name then
         AH.BuyTab_Prefill(name)
+    end
+end
+
+local function ActiveLayout()
+    if view == "changes" then return AH.COL.investChanges end
+    if view == "log" then return AH.COL.investLog end
+    return AH.COL.invest
+end
+
+local function ShowHeader()
+    local ui = AH.ui and AH.ui.invest
+    if not ui or not ui.headers then return end
+    for key, header in pairs(ui.headers) do
+        if key == view or (view == "dips" or view == "vendor") and key == "invest" then
+            header:Show()
+        else
+            header:Hide()
+        end
+    end
+    if view == "dips" or view == "vendor" then
+        if ui.headers.invest then ui.headers.invest:Show() end
+        if ui.headers.changes then ui.headers.changes:Hide() end
+        if ui.headers.log then ui.headers.log:Hide() end
     end
 end
 
@@ -33,8 +68,10 @@ function AH.InvestTab_Refresh()
     local found = AH.DetectInvestOpportunities(realm.items, { dipThreshold = Threshold() })
     if view == "vendor" then
         current = found.vendorFlips
-    elseif view == "movers" then
-        current = found.movers
+    elseif view == "changes" then
+        current = AH.RankBiggestChanges(realm.items, changeMode)
+    elseif view == "log" then
+        current = AH.ChangeLogNewestFirst(realm.changeLog)
     else
         current = found.dips
     end
@@ -47,41 +84,81 @@ function AH.InvestTab_Refresh()
             end
         end
     end
-    if ui.thresh then
-        ui.thresh:SetText("Dip threshold  " .. tostring(Threshold()) .. "%")
+    if ui.changePills then
+        for key, pill in pairs(ui.changePills) do
+            if view == "changes" then pill:Show() else pill:Hide() end
+            if key == changeMode then
+                AH.Paint(pill, 0.10, 0.22, 0.20, 0.98, 0.28, 0.72, 0.58, 0.95)
+            else
+                AH.Paint(pill, 0.09, 0.11, 0.15, 0.95, 0.22, 0.25, 0.32, 0.95)
+            end
+        end
     end
+    if ui.clearBtn then
+        if view == "log" then ui.clearBtn:Show() else ui.clearBtn:Hide() end
+        if not clearArmed and ui.clearBtn.label then
+            ui.clearBtn.label:SetText("Clear Log")
+        end
+    end
+    if ui.thresh then
+        if view == "dips" then
+            ui.thresh:SetText("Dip threshold  " .. tostring(Threshold()) .. "%")
+            ui.thresh:Show()
+        else
+            ui.thresh:SetText("")
+        end
+    end
+    if ui.minus then if view == "dips" then ui.minus:Show() else ui.minus:Hide() end end
+    if ui.plus then if view == "dips" then ui.plus:Show() else ui.plus:Hide() end end
+
+    ShowHeader()
+    local layout = ActiveLayout()
     local parent = ui.child
     local rowH = 22
     for i, entry in ipairs(current) do
         local row = rows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, layout)
             rows[i] = row
         end
+        AH.LayoutRow(row, layout)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
         AH.PaintRow(row, i, false)
-        local tex = "Interface\\Icons\\INV_Misc_QuestionMark"
-        if entry.id and GetItemIcon then
-            tex = GetItemIcon(entry.id) or tex
+        local id = entry.id or tonumber(entry.itemKey)
+        if not layout.hideIcon then
+            local tex = "Interface\\Icons\\INV_Misc_QuestionMark"
+            if id and GetItemIcon then
+                tex = GetItemIcon(id) or tex
+            end
+            row.icon:SetTexture(tex)
+            row.icon:Show()
         end
-        row.icon:SetTexture(tex)
-        row.icon:Show()
-        row.cols[1]:SetText(entry.name or ("item:" .. tostring(entry.id or "?")))
-        row.cols[2]:SetText(AH.FormatMoney(entry.currentMin or 0))
-        if view == "vendor" then
-            row.cols[3]:SetText(AH.FormatMoney(entry.vendorPrice or 0))
-            row.cols[4]:SetText("|cff3ddc6a" .. AH.FormatMoney(entry.profit or 0) .. "|r")
-            row.cols[5]:SetText(AH.FormatDelta(entry.deltaPct, entry.deltaPct == nil))
-        elseif view == "movers" then
-            row.cols[3]:SetText(entry.prevMin and AH.FormatMoney(entry.prevMin) or "|cff8b93a3—|r")
+        if view == "log" then
+            row.cols[1]:SetText(FormatStamp(entry.time))
+            row.cols[2]:SetText(entry.name or ("item:" .. tostring(entry.itemKey or "?")))
+            row.cols[3]:SetText(AH.FormatMoney(entry.oldPrice or 0))
+            row.cols[4]:SetText(AH.FormatMoney(entry.newPrice or 0))
+            row.cols[5]:SetText(AH.FormatDelta(entry.deltaPct, false))
+        elseif view == "changes" then
+            row.cols[1]:SetText(entry.name or ("item:" .. tostring(id or "?")))
+            row.cols[2]:SetText(AH.FormatMoney(entry.oldPrice or entry.prevMin or 0))
+            row.cols[3]:SetText(AH.FormatMoney(entry.newPrice or entry.currentMin or 0))
             row.cols[4]:SetText(AH.FormatDelta(entry.deltaPct, false))
-            row.cols[5]:SetText(string.format("%.0f%%", entry.absDelta or 0))
+            row.cols[5]:SetText(FormatStamp(entry.time))
         else
-            row.cols[3]:SetText(entry.avgPrice and AH.FormatMoney(entry.avgPrice) or "|cff8b93a3—|r")
-            row.cols[4]:SetText(AH.FormatDelta(entry.deltaPct, entry.deltaPct == nil))
-            row.cols[5]:SetText(entry.reason == "avg" and "below avg" or "scan drop")
+            row.cols[1]:SetText(entry.name or ("item:" .. tostring(id or "?")))
+            row.cols[2]:SetText(AH.FormatMoney(entry.currentMin or 0))
+            if view == "vendor" then
+                row.cols[3]:SetText(AH.FormatMoney(entry.vendorPrice or 0))
+                row.cols[4]:SetText("|cff3ddc6a" .. AH.FormatMoney(entry.profit or 0) .. "|r")
+                row.cols[5]:SetText(AH.FormatDelta(entry.deltaPct, entry.deltaPct == nil))
+            else
+                row.cols[3]:SetText(entry.avgPrice and AH.FormatMoney(entry.avgPrice) or "|cff8b93a3—|r")
+                row.cols[4]:SetText(AH.FormatDelta(entry.deltaPct, entry.deltaPct == nil))
+                row.cols[5]:SetText(entry.reason == "avg" and "below avg" or "scan drop")
+            end
         end
         row.entry = entry
         row:SetScript("OnClick", function(self)
@@ -90,8 +167,9 @@ function AH.InvestTab_Refresh()
         row:SetScript("OnEnter", function(self)
             if GameTooltip then
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                if self.entry and self.entry.id then
-                    GameTooltip:SetHyperlink("item:" .. self.entry.id)
+                local tipId = self.entry and (self.entry.id or tonumber(self.entry.itemKey))
+                if tipId then
+                    GameTooltip:SetHyperlink("item:" .. tipId)
                 else
                     GameTooltip:AddLine(self.entry and self.entry.name or "")
                 end
@@ -104,7 +182,18 @@ function AH.InvestTab_Refresh()
     for i = #current + 1, #rows do rows[i]:Hide() end
     parent:SetHeight(math.max(#current * rowH, 1))
     if ui.empty then
-        if #current == 0 then ui.empty:Show() else ui.empty:Hide() end
+        if #current == 0 then
+            ui.empty:Show()
+            if view == "log" then
+                ui.empty:SetText("|cff8b93a3No price changes recorded yet. Scan the AH to start the log.|r")
+            elseif view == "changes" then
+                ui.empty:SetText("|cff8b93a3No price changes from the last scan yet.|r")
+            else
+                ui.empty:SetText("|cff8b93a3Run a full scan to surface dips and vendor flips.|r")
+            end
+        else
+            ui.empty:Hide()
+        end
     end
 end
 
@@ -114,22 +203,24 @@ function AH.InvestTab_Create(parent)
     pane:Hide()
 
     local pills = {}
-    local function Pill(key, text, x)
-        local b = AH.MakeButton(pane, text, 120)
+    local function Pill(key, text, x, w)
+        local b = AH.MakeButton(pane, text, w or 120)
         b:SetPoint("TOPLEFT", x, 0)
         b:SetScript("OnClick", function()
             view = key
+            clearArmed = false
             AH.InvestTab_Refresh()
         end)
         pills[key] = b
         return b
     end
-    Pill("dips", "Dips / Undervalued", 0)
-    Pill("vendor", "Vendor Flips", 126)
-    Pill("movers", "Biggest Movers", 252)
+    Pill("dips", "Dips (< Avg)", 0, 110)
+    Pill("vendor", "Vendor Flips", 116, 110)
+    Pill("changes", "Biggest Changes", 232, 130)
+    Pill("log", "Price Log", 368, 90)
 
     local minus = AH.MakeButton(pane, "-", 22)
-    minus:SetPoint("TOPLEFT", 390, 0)
+    minus:SetPoint("TOPLEFT", 468, 0)
     minus:SetScript("OnClick", function()
         AH.InitDB()
         local t = Threshold() - 5
@@ -149,11 +240,47 @@ function AH.InvestTab_Create(parent)
     local thresh = pane:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     thresh:SetPoint("LEFT", plus, "RIGHT", 8, 0)
 
+    local changePills = {}
+    local function ChangePill(key, text, x)
+        local b = AH.MakeButton(pane, text, 110)
+        b:SetPoint("TOPLEFT", x, -26)
+        b:SetScript("OnClick", function()
+            changeMode = key
+            AH.InvestTab_Refresh()
+        end)
+        changePills[key] = b
+        return b
+    end
+    ChangePill("drops", "Biggest Drops", 0)
+    ChangePill("spikes", "Biggest Spikes", 116)
+    ChangePill("all", "All Moves", 232)
+
+    local clearBtn = AH.MakeButton(pane, "Clear Log", 100)
+    clearBtn:SetPoint("TOPLEFT", 0, -26)
+    clearBtn:SetScript("OnClick", function(self)
+        if not clearArmed then
+            clearArmed = true
+            self.label:SetText("Confirm clear")
+            return
+        end
+        AH.ClearChangeLog()
+        clearArmed = false
+        self.label:SetText("Clear Log")
+        AH.Print("Price change log cleared.")
+        AH.InvestTab_Refresh()
+    end)
+
     local body = CreateFrame("Frame", nil, pane)
-    body:SetPoint("TOPLEFT", 0, -30)
+    body:SetPoint("TOPLEFT", 0, -54)
     body:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(body, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
-    AH.MakeHeader(body, { "Item", "Now", "Ref", "Delta / Profit", "Note" }, { 28, 280, 380, 490, 620 })
+
+    local headers = {}
+    headers.invest = AH.MakeHeader(body, { "Item", "Now", "Ref", "Delta / Profit", "Note" }, AH.COL.invest.header)
+    headers.changes = AH.MakeHeader(body, { "Item", "Old Price", "New Price", "Change (%)", "Time" }, AH.COL.investChanges.header)
+    headers.log = AH.MakeHeader(body, { "Time", "Item", "Old Price", "New Price", "Change (%)" }, AH.COL.investLog.header)
+    headers.changes:Hide()
+    headers.log:Hide()
 
     local scroll = CreateFrame("ScrollFrame", "GokoxAHInvestScroll", body, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 0, -20)
@@ -166,7 +293,19 @@ function AH.InvestTab_Create(parent)
     empty:SetText("|cff8b93a3Run a full scan to surface dips, vendor flips, and movers.|r")
 
     AH.ui = AH.ui or {}
-    AH.ui.invest = { pane = pane, child = child, pills = pills, thresh = thresh, empty = empty }
+    AH.ui.invest = {
+        pane = pane,
+        child = child,
+        pills = pills,
+        changePills = changePills,
+        thresh = thresh,
+        empty = empty,
+        headers = headers,
+        clearBtn = clearBtn,
+        minus = minus,
+        plus = plus,
+        body = body,
+    }
     return pane
 end
 

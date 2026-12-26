@@ -5,7 +5,7 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local VERSION = AH.VERSION or "1.0"
+local VERSION = AH.VERSION or "1.1"
 local DEFAULT_W, DEFAULT_H = 980, 620
 local MIN_W, MIN_H = 820, 480
 local MAX_W, MAX_H = 1280, 860
@@ -84,7 +84,35 @@ function AH.MakeHeader(parent, labels, xs)
     return header
 end
 
-function AH.MakeRow(parent, height)
+function AH.LayoutRow(row, layout)
+    if not row or not layout then return end
+    local xs = layout.row or layout.header or {}
+    local widths = layout.widths or {}
+    if layout.hideIcon then
+        if row.icon then row.icon:Hide() end
+        if row.iconBorder then row.iconBorder:Hide() end
+    else
+        if row.icon then row.icon:Show() end
+        if row.iconBorder then row.iconBorder:Show() end
+    end
+    for i = 1, 7 do
+        local fs = row.cols[i]
+        if fs then
+            fs:ClearAllPoints()
+            if xs[i] then
+                fs:SetPoint("LEFT", xs[i], 0)
+                fs:SetWidth(widths[i] or 90)
+                fs:Show()
+            else
+                fs:SetText("")
+                fs:Hide()
+            end
+        end
+    end
+    row.layout = layout
+end
+
+function AH.MakeRow(parent, height, layout)
     local row = CreateFrame("Button", nil, parent)
     row:SetHeight(height or 22)
     row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -105,13 +133,15 @@ function AH.MakeRow(parent, height)
     icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     row.icon = icon
     row.cols = {}
-    local starts = { 26, 190, 240, 320, 410, 510, 620 }
     for i = 1, 7 do
         local fs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        fs:SetPoint("LEFT", starts[i], 0)
+        fs:SetPoint("LEFT", 8, 0)
         fs:SetJustifyH("LEFT")
-        fs:SetWidth(i == 1 and 160 or 90)
+        fs:SetWidth(90)
         row.cols[i] = fs
+    end
+    if layout then
+        AH.LayoutRow(row, layout)
     end
     return row
 end
@@ -259,12 +289,12 @@ local function CreateMainFrame()
 
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("LEFT", 10, 0)
-    title:SetText("|cff00ccffGokox|r AH")
+    title:SetText("Gokox AH v1.1")
     title:SetTextColor(0.78, 0.86, 1.0)
 
     local ver = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     ver:SetPoint("LEFT", title, "RIGHT", 8, 0)
-    ver:SetText("v" .. VERSION)
+    ver:SetText("")
 
     local close = AH.MakeButton(header, "x", 22)
     close:SetPoint("RIGHT", -6, 0)

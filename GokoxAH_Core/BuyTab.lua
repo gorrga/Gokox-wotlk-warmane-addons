@@ -23,9 +23,10 @@ local function RefreshResults()
     for i, a in ipairs(results) do
         local row = resultRows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.buyResults)
             resultRows[i] = row
         end
+        AH.LayoutRow(row, AH.COL.buyResults)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
@@ -123,14 +124,14 @@ local function RefreshLists()
     for i, entry in ipairs(lists or {}) do
         local row = listRows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.buyLists)
             listRows[i] = row
         end
+        AH.LayoutRow(row, AH.COL.buyLists)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
         AH.PaintRow(row, i, i == selectedList)
-        row.icon:Hide()
         row.cols[1]:SetText(entry.name or "List")
         row.listIndex = i
         row:SetScript("OnClick", function(self)
@@ -156,14 +157,14 @@ function AH.BuyTab_RefreshItems()
     for i, name in ipairs(items) do
         local row = itemRows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.buyItems)
             itemRows[i] = row
         end
+        AH.LayoutRow(row, AH.COL.buyItems)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
         AH.PaintRow(row, i, false)
-        row.icon:Hide()
         row.cols[1]:SetText(name)
         local rec = AH.LookupByName(name)
         if rec and rec.currentMin then
@@ -257,7 +258,7 @@ function AH.BuyTab_Create(parent)
     left:SetPoint("RIGHT", pane, "RIGHT", -280, 0)
     AH.Paint(left, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
 
-    AH.MakeHeader(left, { "Item", "Qty", "Unit", "Buyout", "Seller", "%" }, { 28, 200, 240, 310, 400, 500 })
+    AH.MakeHeader(left, { "Item", "Qty", "Unit", "Buyout", "Seller", "%" }, AH.COL.buyResults.header)
     local resultScroll = CreateFrame("ScrollFrame", "GokoxAHBuyResultScroll", left, "UIPanelScrollFrameTemplate")
     resultScroll:SetPoint("TOPLEFT", 0, -20)
     resultScroll:SetPoint("BOTTOMRIGHT", -22, 0)
@@ -354,7 +355,7 @@ function AH.BuyTab_Create(parent)
     expBtn:SetPoint("LEFT", impBtn, "RIGHT", 4, 0)
     expBtn:SetScript("OnClick", function() ShowImportPopup(true) end)
 
-    local itemHead = AH.MakeHeader(right, { "Item", "Min", "%" }, { 8, 150, 210 })
+    local itemHead = AH.MakeHeader(right, { "Item", "Min", "%" }, AH.COL.buyItems.header)
     itemHead:SetPoint("TOPLEFT", 0, -222)
     itemHead:SetPoint("TOPRIGHT", 0, -222)
 

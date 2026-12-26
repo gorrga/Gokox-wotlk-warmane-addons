@@ -149,9 +149,10 @@ local function RefreshBagList()
     for i, item in ipairs(order) do
         local row = sellRows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.sellBag)
             sellRows[i] = row
         end
+        AH.LayoutRow(row, AH.COL.sellBag)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
@@ -204,14 +205,14 @@ function AH.SellTab_RefreshCompeting()
     for i, a in ipairs(liveAuctions) do
         local row = compRows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.sellComp)
             compRows[i] = row
         end
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
         AH.PaintRow(row, i, false)
-        row.icon:Hide()
+        AH.LayoutRow(row, AH.COL.sellComp)
         row.cols[1]:SetText(tostring(a.count or 0))
         row.cols[2]:SetText(AH.FormatMoney(a.unit or 0))
         row.cols[3]:SetText(AH.FormatMoney(a.buyout or 0))
@@ -295,7 +296,7 @@ function AH.SellTab_Create(parent)
     left:SetWidth(360)
     AH.Paint(left, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
 
-    local leftHead = AH.MakeHeader(left, { "Item", "Qty", "Unit", "%" }, { 8, 190, 230, 310 })
+    local leftHead = AH.MakeHeader(left, { "Item", "Qty", "Unit", "%" }, AH.COL.sellBag.header)
     leftHead:SetPoint("TOPLEFT", 0, 0)
     leftHead:SetPoint("TOPRIGHT", 0, 0)
 
@@ -311,7 +312,7 @@ function AH.SellTab_Create(parent)
     right:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(right, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
 
-    local compHead = AH.MakeHeader(right, { "Stack", "Unit", "Buyout", "Seller" }, { 8, 70, 160, 270 })
+    local compHead = AH.MakeHeader(right, { "Qty", "Unit", "Buyout", "Seller" }, AH.COL.sellComp.header)
     compHead:SetPoint("TOPLEFT", 0, 0)
     compHead:SetPoint("TOPRIGHT", 0, 0)
 

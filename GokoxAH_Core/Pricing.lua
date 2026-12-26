@@ -7,10 +7,16 @@ GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
 AH.HISTORY_LEN = AH.HISTORY_LEN or 14
+AH.SNAPSHOT_LEN = AH.SNAPSHOT_LEN or 30
+AH.CHANGELOG_CAP = AH.CHANGELOG_CAP or 500
 AH.AH_CUT = 0.05
 
 local function HistoryLen()
     return AH.HISTORY_LEN or 14
+end
+
+local function SnapshotLen()
+    return AH.SNAPSHOT_LEN or 30
 end
 
 function AH.DeltaPct(currentMin, prevMin)
@@ -68,6 +74,15 @@ function AH.ApplyItemSnapshot(item, snapshot)
     item.deltaPct = AH.DeltaPct(unit, prev)
     item.history = AH.PushHistory(item.history, unit, HistoryLen())
     item.avgPrice = AH.RollingAverage(item.history)
+    item.snapshots = item.snapshots or {}
+    item.snapshots[#item.snapshots + 1] = {
+        time = tonumber(snapshot.lastScanTime) or (AH.Now and AH.Now()) or 0,
+        price = unit,
+        numAuctions = tonumber(snapshot.numAuctions) or item.numAuctions or 0,
+    }
+    while #item.snapshots > SnapshotLen() do
+        table.remove(item.snapshots, 1)
+    end
 
     if not item.minSeen or unit < item.minSeen then
         item.minSeen = unit
@@ -88,6 +103,114 @@ function AH.ApplyItemSnapshot(item, snapshot)
     return item
 end
 
+function AH.CapChangeLog(log, cap)
+    log = log or {}
+    cap = cap or AH.CHANGELOG_CAP or 500
+    while #log > cap do
+        table.remove(log, 1)
+    end
+    return log
+end
+
+function AH.AppendChangeLog(realm, entry)
+    if type(realm) ~= "table" or type(entry) ~= "table" then return nil end
+    if type(realm.changeLog) ~= "table" then realm.changeLog = {} end
+    realm.changeLog[#realm.changeLog + 1] = entry
+    AH.CapChangeLog(realm.changeLog, AH.CHANGELOG_CAP)
+    return entry
+end
+
+function AH.RecordPriceChange(realm, itemKey, name, oldPrice, newPrice, numAuctions, stamp)
+    oldPrice = tonumber(oldPrice)
+    newPrice = tonumber(newPrice)
+    if not oldPrice or oldPrice <= 0 or not newPrice or newPrice == oldPrice then
+        return nil
+    end
+    local entry = {
+        time = tonumber(stamp) or (AH.Now and AH.Now()) or 0,
+        itemKey = tostring(itemKey or ""),
+        name = name,
+        oldPrice = oldPrice,
+        newPrice = newPrice,
+        deltaCopper = newPrice - oldPrice,
+        deltaPct = AH.DeltaPct(newPrice, oldPrice),
+        numAuctions = tonumber(numAuctions) or 0,
+    }
+    return AH.AppendChangeLog(realm, entry)
+end
+
+function AH.ClearChangeLog(realm)
+    if not realm and AH.GetRealmDB then
+        realm = AH.GetRealmDB()
+    end
+    if type(realm) == "table" then
+        realm.changeLog = {}
+    end
+    return realm
+end
+
+function AH.ChangeLogNewestFirst(log)
+    local out = {}
+    log = log or {}
+    for i = #log, 1, -1 do
+        out[#out + 1] = log[i]
+    end
+    return out
+end
+
+-- Rank last-scan moves. mode: "drops" | "spikes" | "all"
+function AH.RankBiggestChanges(items, mode)
+    items = items or {}
+    mode = mode or "all"
+    local out = {}
+    for id, rec in pairs(items) do
+        if type(rec) == "table" and rec.deltaPct ~= nil and rec.prevMin and rec.prevMin > 0 and rec.currentMin then
+            local delta = rec.deltaPct
+            local keep = false
+            if mode == "drops" then
+                keep = delta < 0
+            elseif mode == "spikes" then
+                keep = delta > 0
+            else
+                keep = delta ~= 0
+            end
+            if keep then
+                out[#out + 1] = {
+                    id = tonumber(id) or id,
+                    itemKey = tostring(id),
+                    name = rec.name,
+                    oldPrice = rec.prevMin,
+                    newPrice = rec.currentMin,
+                    currentMin = rec.currentMin,
+                    prevMin = rec.prevMin,
+                    deltaPct = delta,
+                    absDelta = math.abs(delta),
+                    time = rec.lastScanTime,
+                    numAuctions = rec.numAuctions,
+                }
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if mode == "drops" then
+            if a.deltaPct == b.deltaPct then
+                return (a.newPrice or 0) < (b.newPrice or 0)
+            end
+            return (a.deltaPct or 0) < (b.deltaPct or 0)
+        elseif mode == "spikes" then
+            if a.deltaPct == b.deltaPct then
+                return (a.newPrice or 0) > (b.newPrice or 0)
+            end
+            return (a.deltaPct or 0) > (b.deltaPct or 0)
+        end
+        if a.absDelta == b.absDelta then
+            return (a.deltaPct or 0) < (b.deltaPct or 0)
+        end
+        return (a.absDelta or 0) > (b.absDelta or 0)
+    end)
+    return out
+end
+
 function AH.CommitItemSnapshot(itemId, snapshot)
     itemId = tonumber(itemId)
     if not itemId then return nil end
@@ -103,7 +226,9 @@ function AH.CommitItemSnapshot(itemId, snapshot)
     if (not snapshot.vendorPrice or snapshot.vendorPrice <= 0) and AH.GetVendorPrice then
         snapshot.vendorPrice = AH.GetVendorPrice(itemId)
     end
+    local oldPrice = rec.currentMin
     AH.ApplyItemSnapshot(rec, snapshot)
+    AH.RecordPriceChange(realm, key, rec.name or snapshot.name, oldPrice, rec.currentMin, rec.numAuctions, rec.lastScanTime)
     return rec
 end
 

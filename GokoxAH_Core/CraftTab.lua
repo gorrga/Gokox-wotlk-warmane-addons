@@ -141,14 +141,14 @@ function AH.CraftTab_Refresh()
     for i, ev in ipairs(evals) do
         local row = rows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.craft)
             rows[i] = row
         end
+        AH.LayoutRow(row, AH.COL.craft)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
         AH.PaintRow(row, i, false)
-        row.icon:Hide()
         row.cols[1]:SetText(ev.link or ev.name or "?")
         row.cols[2]:SetText(AH.FormatMoney(ev.matsCost or 0))
         if ev.unitBuyout then
@@ -311,7 +311,7 @@ function AH.CraftTab_Create(parent)
     body:SetPoint("TOPLEFT", 0, -30)
     body:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(body, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
-    AH.MakeHeader(body, { "Craft", "Mats", "Net AH", "Profit", "Margin", "Made" }, { 8, 280, 380, 490, 600, 680 })
+    AH.MakeHeader(body, { "Craft", "Mats", "Net AH", "Profit", "Margin", "Made" }, AH.COL.craft.header)
 
     local scroll = CreateFrame("ScrollFrame", "GokoxAHCraftScroll", body, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 0, -20)

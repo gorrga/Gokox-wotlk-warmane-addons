@@ -27,10 +27,24 @@ function UnitFactionGroup() return "Alliance" end
 function time() return 1700000000 end
 
 dofile("GokoxAH_Core/Pricing.lua")
+dofile("GokoxAH_Core/Columns.lua")
 dofile("GokoxAH_Core/ShoppingImport.lua")
 
 local AH = GokoxAH
 ok(AH ~= nil, "GokoxAH table exists")
+
+function AH.GetRealmDB()
+    GokoxAHDB.realms = GokoxAHDB.realms or {}
+    local key = "Icecrown-Alliance"
+    local realm = GokoxAHDB.realms[key]
+    if type(realm) ~= "table" then
+        realm = { items = {}, lastFullScan = 0, changeLog = {} }
+        GokoxAHDB.realms[key] = realm
+    end
+    realm.items = realm.items or {}
+    realm.changeLog = realm.changeLog or {}
+    return realm, key
+end
 
 ---------------------------------------------------------------------------
 -- Price snapshot, deltaPct, rolling average
@@ -139,6 +153,90 @@ end
 ok(sawRune, "configurable dip threshold catches -10%")
 
 ---------------------------------------------------------------------------
+-- Price change log, snapshot cap, biggest changes ranking
+---------------------------------------------------------------------------
+local realm = AH.GetRealmDB()
+realm.items = {}
+realm.changeLog = {}
+
+AH.CommitItemSnapshot(2589, { currentMin = 10000, numAuctions = 4, lastScanTime = 1000, name = "Linen Cloth" })
+ok(#realm.changeLog == 0, "first scan does not log a change")
+ok(realm.items["2589"].snapshots and #realm.items["2589"].snapshots == 1, "first snapshot stored")
+
+AH.CommitItemSnapshot(2589, { currentMin = 10000, numAuctions = 4, lastScanTime = 1100, name = "Linen Cloth" })
+ok(#realm.changeLog == 0, "unchanged price is not logged")
+
+AH.CommitItemSnapshot(2589, { currentMin = 8000, numAuctions = 6, lastScanTime = 1200, name = "Linen Cloth" })
+ok(#realm.changeLog == 1, "real min-buyout change is logged")
+local entry = realm.changeLog[1]
+ok(entry.itemKey == "2589", "change log stores itemKey")
+ok(entry.name == "Linen Cloth", "change log stores name")
+ok(entry.oldPrice == 10000 and entry.newPrice == 8000, "change log stores old/new price")
+ok(entry.deltaCopper == -2000, "change log stores deltaCopper")
+ok(almost(entry.deltaPct, -20), "change log stores deltaPct")
+ok(entry.time == 1200, "change log stores timestamp")
+ok(entry.numAuctions == 6, "change log stores numAuctions")
+
+AH.CommitItemSnapshot(4306, { currentMin = 5000, numAuctions = 2, lastScanTime = 1300, name = "Silk Cloth" })
+AH.CommitItemSnapshot(4306, { currentMin = 7500, numAuctions = 2, lastScanTime = 1400, name = "Silk Cloth" })
+ok(#realm.changeLog == 2, "second item change appended")
+
+-- Cap at 500 newest entries.
+realm.changeLog = {}
+for i = 1, 520 do
+    AH.RecordPriceChange(realm, "1", "Test", 100, 100 + i, 1, i)
+end
+ok(#realm.changeLog == 500, "changeLog caps at 500")
+ok(realm.changeLog[1].time == 21, "changeLog drops the oldest entries")
+ok(realm.changeLog[500].time == 520, "changeLog keeps the newest entry")
+
+local newest = AH.ChangeLogNewestFirst(realm.changeLog)
+ok(newest[1].time == 520 and newest[#newest].time == 21, "price log displays newest first")
+
+AH.ClearChangeLog(realm)
+ok(#realm.changeLog == 0, "ClearChangeLog empties the log")
+
+-- Per-item timestamped snapshots cap at 30; rolling price history stays at 14.
+local snapItem = {}
+for i = 1, 35 do
+    AH.ApplyItemSnapshot(snapItem, { currentMin = 2000 + i, lastScanTime = 2000 + i, numAuctions = i })
+end
+ok(#snapItem.snapshots == 30, "per-item snapshots cap at 30")
+ok(snapItem.snapshots[1].price == 2006, "oldest kept snapshot is scan 6")
+ok(snapItem.snapshots[30].price == 2035, "newest snapshot is scan 35")
+ok(#snapItem.history == 14, "rolling average history stays at 14")
+
+local rankItems = {
+    ["1"] = { name = "Drop A", prevMin = 100, currentMin = 50, deltaPct = -50, lastScanTime = 10 },
+    ["2"] = { name = "Drop B", prevMin = 100, currentMin = 80, deltaPct = -20, lastScanTime = 11 },
+    ["3"] = { name = "Spike A", prevMin = 100, currentMin = 180, deltaPct = 80, lastScanTime = 12 },
+    ["4"] = { name = "Spike B", prevMin = 100, currentMin = 110, deltaPct = 10, lastScanTime = 13 },
+    ["5"] = { name = "Flat", prevMin = 100, currentMin = 100, deltaPct = 0, lastScanTime = 14 },
+}
+local drops = AH.RankBiggestChanges(rankItems, "drops")
+ok(#drops == 2 and drops[1].name == "Drop A" and drops[2].name == "Drop B", "biggest drops ranked by largest % drop")
+local spikes = AH.RankBiggestChanges(rankItems, "spikes")
+ok(#spikes == 2 and spikes[1].name == "Spike A" and spikes[2].name == "Spike B", "biggest spikes ranked by largest % spike")
+local allMoves = AH.RankBiggestChanges(rankItems, "all")
+ok(#allMoves == 4, "all moves excludes unchanged items")
+ok(allMoves[1].name == "Spike A", "all moves ranks by largest absolute % change")
+ok(allMoves[2].name == "Drop A", "all moves second is the -50% drop")
+
+---------------------------------------------------------------------------
+-- Column alignment: headers and rows share x offsets, no overlap/clip
+---------------------------------------------------------------------------
+ok(AH.COL ~= nil, "column layouts exist")
+for name, layout in pairs(AH.COL) do
+    local aligned, err = AH.ColumnLayoutsAligned(layout)
+    ok(aligned, "layout " .. name .. " aligned (" .. tostring(err) .. ")")
+end
+ok(AH.COL.sellComp.row[2] == AH.COL.sellComp.header[2], "competing Unit row matches header")
+ok(AH.COL.sellComp.row[3] == AH.COL.sellComp.header[3], "competing Buyout row matches header")
+ok((AH.COL.sellComp.row[3] - AH.COL.sellComp.row[2]) >= 110, "competing Unit/Buyout have room for gold strings")
+ok(AH.COL.sellBag.row[4] + AH.COL.sellBag.widths[4] <= AH.COL.sellBag.clipRight, "bag % column fits in the scroll area")
+ok(AH.COL.sellBag.header[4] == 300, "bag % header sits inside the pane")
+
+---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs
 ---------------------------------------------------------------------------
 local forbidden = {
@@ -165,6 +263,7 @@ end
 local files = {
     "GokoxAH/GokoxAH.lua",
     "GokoxAH_Core/Pricing.lua",
+    "GokoxAH_Core/Columns.lua",
     "GokoxAH_Core/Scanner.lua",
     "GokoxAH_Core/ShoppingImport.lua",
     "GokoxAH_Core/SellTab.lua",

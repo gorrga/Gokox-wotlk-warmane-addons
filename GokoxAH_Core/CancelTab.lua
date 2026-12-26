@@ -76,9 +76,10 @@ function AH.CancelTab_Refresh()
     for i, a in ipairs(owned) do
         local row = rows[i]
         if not row then
-            row = AH.MakeRow(parent, rowH)
+            row = AH.MakeRow(parent, rowH, AH.COL.cancel)
             rows[i] = row
         end
+        AH.LayoutRow(row, AH.COL.cancel)
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
@@ -239,7 +240,7 @@ function AH.CancelTab_Create(parent)
     body:SetPoint("TOPLEFT", 0, -30)
     body:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(body, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
-    AH.MakeHeader(body, { "Item", "Qty", "Your unit", "Lowest", "Undercut", "Competitor" }, { 28, 260, 310, 410, 510, 620 })
+    AH.MakeHeader(body, { "Item", "Qty", "Your unit", "Lowest", "Undercut", "Competitor" }, AH.COL.cancel.header)
 
     local scroll = CreateFrame("ScrollFrame", "GokoxAHCancelScroll", body, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", 0, -20)

@@ -77,8 +77,22 @@ local function HarvestList(intoMap, intoAuctions)
     batch = batch or 0
     total = total or batch
     local n = 0
+    local exactName = nil
+    if scanner.exact and scanner.currentName and (scanner.mode == "item" or scanner.mode == "queue") then
+        exactName = scanner.currentName
+    end
     for i = 1, batch do
-        local name, texture, count, quality, canUse, level, minBid, minInc, buyout, bidAmount, highBidder, owner = GetAuctionItemInfo("list", i)
+        local info = AH.ReadAuctionItemInfo and AH.ReadAuctionItemInfo("list", i)
+        local name, texture, count, quality, minBid, buyout, bidAmount, owner
+        if info then
+            name, texture, count, quality = info.name, info.texture, info.count, info.quality
+            minBid, buyout, bidAmount, owner = info.minBid, info.buyout, info.bidAmount, info.owner
+        else
+            name, texture, count, quality, _, _, minBid, _, buyout, bidAmount, _, owner = GetAuctionItemInfo("list", i)
+        end
+        if exactName and not AH.NamesEqual(name, exactName) then
+            -- 3.3.5a has no exactMatch flag; drop partial-name hits client-side.
+        else
         local link = GetAuctionItemLink and GetAuctionItemLink("list", i)
         local itemId = ItemIdFromLink(link)
         count = tonumber(count) or 0
@@ -146,6 +160,7 @@ local function HarvestList(intoMap, intoAuctions)
                 itemId = itemId,
             }
         end
+        end
     end
     if intoAuctions then
         table.sort(intoAuctions, function(a, b)
@@ -192,8 +207,15 @@ local function Finish(ok, err)
 end
 
 local function SendQuery(name, page, getAll, exact)
-    if not QueryAuctionItems then return false end
-    QueryAuctionItems(name or "", nil, nil, page or 0, nil, nil, getAll and true or false, exact and true or false)
+    scanner.exact = exact and true or false
+    if AH.SendAuctionQuery then
+        if not AH.SendAuctionQuery(name, page, getAll) then return false end
+    elseif QueryAuctionItems then
+        -- WotLK 3.3.5a: page is arg 7, getAll is arg 10. exactMatch does not exist.
+        QueryAuctionItems(name or "", nil, nil, 0, 0, 0, page or 0, 0, 0, getAll and true or false)
+    else
+        return false
+    end
     scanner.waiting = true
     scanner.sentAt = NowClock()
     return true

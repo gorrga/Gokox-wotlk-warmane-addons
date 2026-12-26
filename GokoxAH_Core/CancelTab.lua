@@ -14,7 +14,13 @@ local function ReadOwned()
     if not GetNumAuctionItems or not GetAuctionItemInfo then return owned end
     local n = GetNumAuctionItems("owner") or 0
     for i = 1, n do
-        local name, texture, count, quality, canUse, level, minBid, minInc, buyout, bidAmount, highBidder, owner = GetAuctionItemInfo("owner", i)
+        local info = AH.ReadAuctionItemInfo and AH.ReadAuctionItemInfo("owner", i)
+        local name, texture, count, buyout
+        if info then
+            name, texture, count, buyout = info.name, info.texture, info.count, info.buyout
+        else
+            name, texture, count, _, _, _, _, _, buyout = GetAuctionItemInfo("owner", i)
+        end
         local link = GetAuctionItemLink and GetAuctionItemLink("owner", i)
         local itemId = AH.ItemIdFromLink(link)
         count = tonumber(count) or 0

@@ -26,8 +26,10 @@ function GetRealmName() return "Icecrown" end
 function UnitFactionGroup() return "Alliance" end
 function time() return 1700000000 end
 
+dofile("GokoxAH/AutoOpen.lua")
 dofile("GokoxAH_Core/Pricing.lua")
 dofile("GokoxAH_Core/Depth.lua")
+dofile("GokoxAH_Core/AuctionAPI.lua")
 dofile("GokoxAH_Core/Columns.lua")
 dofile("GokoxAH_Core/ShoppingImport.lua")
 dofile("GokoxAH_Core/SellTab.lua")
@@ -354,6 +356,74 @@ ok(queue[1].buyout == 11999 * 20, "Dreamfoil stack buyout")
 ok(queue[2].name == "Frozen Orb" and queue[2].unitPrice == 499999, "Frozen Orb uses name price lookup and undercut")
 
 ---------------------------------------------------------------------------
+-- Auto-open with the Auction House
+---------------------------------------------------------------------------
+GokoxAHDB.options = GokoxAHDB.options or {}
+GokoxAHDB.options.autoOpen = true
+ok(AH.AutoOpenEnabled() == true, "autoOpen defaults on")
+
+local ui = { shown = false, loaded = false, raised = false }
+function ui.LoadCore() ui.loaded = true; return true end
+function ui.IsUIShown() return ui.shown end
+function ui.ShowUI() ui.shown = true end
+function ui.HideUI() ui.shown = false end
+function ui.RaiseAboveAuctionFrame() ui.raised = true end
+
+AH.autoOpened = false
+ok(AH.HandleAuctionHouseShow(ui) == true, "AUCTION_HOUSE_SHOW auto-opens")
+ok(ui.loaded and ui.shown and ui.raised, "auto-open loads core, shows, and raises the window")
+ok(AH.autoOpened == true, "auto-open marks the window as auto-opened")
+ok(AH.HandleAuctionHouseClosed(ui) == true, "AUCTION_HOUSE_CLOSED hides an auto-opened window")
+ok(ui.shown == false, "auto-opened window is hidden after AH close")
+
+ui.shown = true
+AH.autoOpened = false
+ok(AH.HandleAuctionHouseShow(ui) == true, "AH show keeps an already open /gah window")
+ok(AH.autoOpened == false, "pre-opened window is not marked auto-opened")
+ok(AH.HandleAuctionHouseClosed(ui) == false, "AH close leaves a /gah window open")
+ok(ui.shown == true, "/gah window stays open after AH close")
+
+GokoxAHDB.options.autoOpen = false
+ui.shown = false
+ok(AH.HandleAuctionHouseShow(ui) == false, "autoOpen=false skips automatic show")
+ok(ui.shown == false, "window stays closed when auto-open is disabled")
+ui.ShowUI()
+ok(ui.shown == true, "AuctionFrame button / ShowUI can still reopen at the AH")
+
+---------------------------------------------------------------------------
+-- WotLK 3.3.5a QueryAuctionItems argument order + exact-name filter
+---------------------------------------------------------------------------
+local paged = AH.AuctionQueryArgs("", 2, false)
+ok(#paged == 10, "paged query uses 10 arguments")
+ok(paged[1] == "", "paged query name is arg 1")
+ok(paged[7] == 2, "paged query page is arg 7")
+ok(paged[8] == 0, "paged query isUsable is arg 8")
+ok(paged[9] == 0, "paged query qualityIndex is arg 9")
+ok(paged[10] == false, "paged query getAll is arg 10")
+
+local getAll = AH.AuctionQueryArgs("", 0, true)
+ok(#getAll == 10, "getAll query uses 10 arguments")
+ok(getAll[7] == 0, "getAll query page is arg 7")
+ok(getAll[10] == true, "getAll query getAll is arg 10")
+
+local itemQ = AH.AuctionQueryArgs("Dreamfoil", 0, false)
+ok(itemQ[1] == "Dreamfoil" and itemQ[7] == 0 and itemQ[10] == false, "item query keeps 3.3.5a arg order")
+
+local mixed = {
+    { name = "Dreamfoil" },
+    { name = "Dreamfoil Blade" },
+    { name = "dreamfoil" },
+    { name = "Icecap" },
+}
+local exact = AH.FilterExactName(mixed, "Dreamfoil")
+ok(#exact == 2, "exact-name filter keeps only Dreamfoil rows")
+ok(exact[1].name == "Dreamfoil" and exact[2].name == "dreamfoil", "exact-name filter is case-insensitive")
+
+local scannerSrc = io.open("GokoxAH_Core/Scanner.lua", "r"):read("*a")
+ok(not scannerSrc:find("page or 0, nil, nil, getAll", 1, true), "Scanner.lua does not use the post-7.0.3 QueryAuctionItems signature")
+ok(scannerSrc:find("SendAuctionQuery", 1, true) ~= nil, "Scanner.lua sends queries through the 3.3.5a helper")
+
+---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs
 ---------------------------------------------------------------------------
 local forbidden = {
@@ -379,7 +449,9 @@ end
 
 local files = {
     "GokoxAH/GokoxAH.lua",
+    "GokoxAH/AutoOpen.lua",
     "GokoxAH_Core/Pricing.lua",
+    "GokoxAH_Core/AuctionAPI.lua",
     "GokoxAH_Core/Depth.lua",
     "GokoxAH_Core/Columns.lua",
     "GokoxAH_Core/Scanner.lua",

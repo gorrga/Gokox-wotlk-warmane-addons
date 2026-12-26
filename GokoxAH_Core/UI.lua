@@ -5,7 +5,7 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local VERSION = AH.VERSION or "1.2"
+local VERSION = AH.VERSION or "1.3"
 local DEFAULT_W, DEFAULT_H = 980, 620
 local MIN_W, MIN_H = 820, 480
 local MAX_W, MAX_H = 1280, 860
@@ -263,7 +263,7 @@ local function CreateMainFrame()
 
     mainFrame = CreateFrame("Frame", "GokoxAHFrame", UIParent)
     mainFrame:SetSize(DEFAULT_W, DEFAULT_H)
-    mainFrame:SetFrameStrata("HIGH")
+    mainFrame:SetFrameStrata("DIALOG")
     mainFrame:SetToplevel(true)
     mainFrame:EnableMouse(true)
     mainFrame:SetMovable(true)
@@ -289,7 +289,7 @@ local function CreateMainFrame()
 
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("LEFT", 10, 0)
-    title:SetText("Gokox AH v1.2")
+    title:SetText("Gokox AH v1.3")
     title:SetTextColor(0.78, 0.86, 1.0)
 
     local ver = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -381,11 +381,35 @@ local function CreateMainFrame()
     return mainFrame
 end
 
+function AH.IsUIShown()
+    return mainFrame and mainFrame:IsShown() and true or false
+end
+
+function AH.RaiseAboveAuctionFrame()
+    if not mainFrame then return end
+    mainFrame:SetFrameStrata("DIALOG")
+    local level = 20
+    if AuctionFrame and AuctionFrame.GetFrameLevel then
+        level = (AuctionFrame:GetFrameLevel() or 1) + 20
+    end
+    mainFrame:SetFrameLevel(level)
+    if mainFrame.Raise then
+        mainFrame:Raise()
+    end
+    if AuctionFrame and AuctionFrame:IsShown() and (not GokoxAHDB or not GokoxAHDB.pos) then
+        mainFrame:ClearAllPoints()
+        mainFrame:SetPoint("TOPLEFT", AuctionFrame, "TOPRIGHT", 8, 0)
+    end
+end
+
 function AH.ShowUI()
     CreateMainFrame()
     RestorePos()
     mainFrame:Show()
     AH.ShowTab(currentTab)
+    if AuctionFrame and AuctionFrame.IsShown and AuctionFrame:IsShown() then
+        AH.RaiseAboveAuctionFrame()
+    end
 end
 
 function AH.HideUI()
@@ -426,6 +450,15 @@ function AH.OnAuctionHouseShow()
     if mainFrame and mainFrame.status then
         mainFrame.status:SetText("Auction House open. Full Scan is ready.")
     end
+    if mainFrame and mainFrame:IsShown() then
+        AH.RaiseAboveAuctionFrame()
+    end
+end
+
+function AH.OnAuctionHouseClosed()
+    if mainFrame and mainFrame.status then
+        mainFrame.status:SetText("Auction House closed. Cached prices stay browsable.")
+    end
 end
 
 function AH.OnCoreLoaded()
@@ -452,9 +485,7 @@ events:SetScript("OnEvent", function(_, event)
             AH.CancelTab_Refresh()
         end
     elseif event == "AUCTION_HOUSE_CLOSED" then
-        if mainFrame and mainFrame.status then
-            mainFrame.status:SetText("Auction House closed. Cached prices stay browsable.")
-        end
+        AH.OnAuctionHouseClosed()
     end
 end)
 

@@ -10,7 +10,7 @@ local AH = GokoxAH
 
 local ADDON_NAME = "GokoxAH"
 local CORE = "GokoxAH_Core"
-local VERSION = "1.2"
+local VERSION = "1.3"
 local HISTORY_LEN = 14
 
 AH.VERSION = VERSION
@@ -135,6 +135,7 @@ local DEFAULTS = {
     duration = 2, -- 1=12h 2=24h 3=48h
     width = 980,
     height = 620,
+    autoOpen = true,
 }
 
 function AH.InitDB()
@@ -348,8 +349,12 @@ local function EnsureAHButton()
         if GameTooltip then GameTooltip:Hide() end
     end)
     ahButton:SetScript("OnClick", function()
-        if AH.LoadCore() and AH.ToggleUI then
+        if AH.LoadCore() and AH.ShowUI then
+            AH.autoOpened = false
             AH.ShowUI()
+            if AH.RaiseAboveAuctionFrame then
+                AH.RaiseAboveAuctionFrame()
+            end
         end
     end)
     return ahButton
@@ -361,11 +366,18 @@ end
 local function HandleSlash(msg)
     msg = Trim(msg or "")
     local lower = string.lower(msg)
+    if lower == "autoopen" then
+        AH.InitDB()
+        GokoxAHDB.options.autoOpen = not AH.AutoOpenEnabled()
+        AH.Print(GokoxAHDB.options.autoOpen and "Auto-open with the Auction House enabled." or "Auto-open with the Auction House disabled.")
+        return
+    end
     if lower == "help" then
         AH.Print("commands:")
         AH.Print("  /gah            - toggle the Auction House window")
         AH.Print("  /gah scan       - full AH scan (Auction House must be open)")
         AH.Print("  /gah sell|buy|cancel|craft|invest")
+        AH.Print("  /gah autoopen   - toggle auto-open with the Auction House")
         AH.Print("  /gah help")
         return
     end
@@ -391,6 +403,7 @@ local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("PLAYER_LOGIN")
 loader:RegisterEvent("AUCTION_HOUSE_SHOW")
+loader:RegisterEvent("AUCTION_HOUSE_CLOSED")
 loader:RegisterEvent("TRADE_SKILL_SHOW")
 
 loader:SetScript("OnEvent", function(self, event, arg1)
@@ -409,6 +422,12 @@ loader:SetScript("OnEvent", function(self, event, arg1)
         AH.LoadCore()
         if AH.OnAuctionHouseShow then
             AH.OnAuctionHouseShow()
+        end
+        AH.HandleAuctionHouseShow(AH)
+    elseif event == "AUCTION_HOUSE_CLOSED" then
+        AH.HandleAuctionHouseClosed(AH)
+        if AH.OnAuctionHouseClosed then
+            AH.OnAuctionHouseClosed()
         end
     elseif event == "TRADE_SKILL_SHOW" then
         AH.InitDB()

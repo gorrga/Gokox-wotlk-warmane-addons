@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: Gokox Auto Spam (window)
+## Notes: Loaded by /gas. Keep it enabled.
+## Version: 1.0
+## Dependencies: GokoxAutoSpam
+## LoadOnDemand: 1
+## SavedVariablesPerCharacter: GokoxAutoSpamDB
+
+GokoxAutoSpam_UI.lua

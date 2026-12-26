@@ -1,0 +1,12 @@
+## Interface: 30300
+## Title: Gokox Raid Browser (window)
+## Notes: Loaded on demand by Gokox Raid Browser. Type /mrb.
+## Version: 8.0
+## Dependencies: GokoxRaidBrowser
+## LoadOnDemand: 1
+## OptionalDeps: GearScoreLite, GearScore
+## SavedVariables: GokoxRaidBrowserDB
+
+Browser.lua
+Comp.lua
+Achievements.lua

@@ -1,0 +1,7 @@
+## Interface: 30300
+## Title: Gokox Death Recap
+## Notes: Loads the recap window when you die, or with /testdeath and /gdr.
+## Version: 2.3
+## Dependencies: Skada
+
+GokoxDeathRecap.lua

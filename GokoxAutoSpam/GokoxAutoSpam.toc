@@ -1,0 +1,6 @@
+## Interface: 30300
+## Title: Gokox Auto Spam
+## Notes: Type /gas to open.
+## Version: 1.0
+
+GokoxAutoSpam.lua

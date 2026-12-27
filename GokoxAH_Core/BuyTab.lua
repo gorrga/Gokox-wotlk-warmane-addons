@@ -222,7 +222,11 @@ function AH.BuyTab_RefreshItems()
         local rec = AH.LookupByName(name)
         if rec and rec.currentMin then
             row.cols[2]:SetText(AH.FormatMoney(rec.currentMin))
-            row.cols[3]:SetText(AH.FormatDelta(rec.deltaPct, rec.prevMin == nil))
+            if AH.IsStaleScan and AH.IsStaleScan(rec.lastScanTime) then
+                row.cols[3]:SetText("|cffe0c56eStale|r")
+            else
+                row.cols[3]:SetText(AH.FormatDelta(rec.deltaPct, rec.prevMin == nil))
+            end
         else
             row.cols[2]:SetText("|cff8b93a3—|r")
             row.cols[3]:SetText("|cff8b93a3—|r")
@@ -419,7 +423,26 @@ function AH.BuyTab_Create(parent)
     scanBtn:SetScript("OnClick", function()
         local list = CurrentList()
         if not list then return end
-        AH.StartQueueScan(list.items, function()
+        local opt = GokoxAHDB and GokoxAHDB.options or {}
+        local now = AH.Now and AH.Now() or 0
+        local toScan, skipped = {}, 0
+        for _, name in ipairs(list.items) do
+            local rec = AH.LookupByName(name)
+            if opt.skipFresh ~= false and rec and AH.IsFreshScan and AH.IsFreshScan(rec.lastScanTime, now, opt.freshSec or 300) then
+                skipped = skipped + 1
+            else
+                toScan[#toScan + 1] = name
+            end
+        end
+        if skipped > 0 then
+            AH.Print("Skipped " .. skipped .. " fresh shopping-list item(s).")
+        end
+        if #toScan == 0 then
+            AH.BuyTab_RefreshItems()
+            AH.Print("Shopping list scan finished.")
+            return
+        end
+        AH.StartQueueScan(toScan, function()
             AH.BuyTab_RefreshItems()
         end, function()
             AH.BuyTab_RefreshItems()

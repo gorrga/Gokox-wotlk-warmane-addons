@@ -10,7 +10,7 @@ local AH = GokoxAH
 
 local ADDON_NAME = "GokoxAH"
 local CORE = "GokoxAH_Core"
-local VERSION = "2.0"
+local VERSION = "2.1"
 local HISTORY_LEN = 14
 
 AH.VERSION = VERSION
@@ -136,6 +136,11 @@ local DEFAULTS = {
     width = 980,
     height = 620,
     autoOpen = true,
+    vendorFloor = true,
+    baitPct = 50,
+    crashPct = 35,
+    skipFresh = true,
+    freshSec = 300,
 }
 
 function AH.InitDB()
@@ -164,12 +169,13 @@ function AH.GetRealmDB()
     local key = AH.RealmKey()
     local realm = GokoxAHDB.realms[key]
     if type(realm) ~= "table" then
-        realm = { items = {}, lastFullScan = 0, changeLog = {}, depth = {} }
+        realm = { items = {}, lastFullScan = 0, lastGetAll = 0, changeLog = {}, depth = {} }
         GokoxAHDB.realms[key] = realm
     end
     if type(realm.items) ~= "table" then realm.items = {} end
     if type(realm.changeLog) ~= "table" then realm.changeLog = {} end
     if type(realm.depth) ~= "table" then realm.depth = {} end
+    if realm.lastGetAll == nil then realm.lastGetAll = 0 end
     return realm, key
 end
 
@@ -239,6 +245,9 @@ local function AddPriceLines(tooltip, itemId, link, stackCount)
             tooltip:AddLine("Market avg  " .. AH.FormatMoney(rec.avgPrice) .. "   " .. AH.FormatAge(rec.lastScanTime), 0.70, 0.74, 0.82)
         else
             tooltip:AddLine("Scan age  " .. AH.FormatAge(rec.lastScanTime), 0.70, 0.74, 0.82)
+        end
+        if AH.IsStaleScan and AH.IsStaleScan(rec.lastScanTime) then
+            tooltip:AddLine("Stale  >24h", 0.90, 0.62, 0.28)
         end
     elseif vendor then
         tooltip:AddLine(" ")
@@ -366,6 +375,18 @@ end
 local function HandleSlash(msg)
     msg = Trim(msg or "")
     local lower = string.lower(msg)
+    if lower == "skipfresh" then
+        AH.InitDB()
+        GokoxAHDB.options.skipFresh = not (GokoxAHDB.options.skipFresh ~= false)
+        AH.Print(GokoxAHDB.options.skipFresh and "Skip-fresh batch scans enabled." or "Skip-fresh batch scans disabled.")
+        return
+    end
+    if lower == "vendorfloor" then
+        AH.InitDB()
+        GokoxAHDB.options.vendorFloor = not (GokoxAHDB.options.vendorFloor ~= false)
+        AH.Print(GokoxAHDB.options.vendorFloor and "Vendor-floor protection enabled." or "Vendor-floor protection disabled.")
+        return
+    end
     if lower == "autoopen" then
         AH.InitDB()
         GokoxAHDB.options.autoOpen = not AH.AutoOpenEnabled()
@@ -378,6 +399,8 @@ local function HandleSlash(msg)
         AH.Print("  /gah scan       - full AH scan (Auction House must be open)")
         AH.Print("  /gah sell|buy|cancel|craft|invest")
         AH.Print("  /gah autoopen   - toggle auto-open with the Auction House")
+        AH.Print("  /gah skipfresh  - toggle skip-fresh batch scans")
+        AH.Print("  /gah vendorfloor - toggle vendor-floor protection")
         AH.Print("  /gah help")
         return
     end

@@ -5,7 +5,7 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local VERSION = AH.VERSION or "2.0"
+local VERSION = AH.VERSION or "2.1"
 local DEFAULT_W, DEFAULT_H = 980, 620
 local MIN_W, MIN_H = 820, 480
 local MAX_W, MAX_H = 1280, 860
@@ -299,7 +299,7 @@ local function CreateMainFrame()
 
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("LEFT", 10, 0)
-    title:SetText("Gokox AH v2.0")
+    title:SetText("Gokox AH v2.1")
     title:SetTextColor(0.78, 0.86, 1.0)
 
     local ver = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -310,11 +310,12 @@ local function CreateMainFrame()
     close:SetPoint("RIGHT", -6, 0)
     close:SetScript("OnClick", function() mainFrame:Hide() end)
 
-    local scanBtn = AH.MakeButton(header, "Full Scan", 80)
+    local scanBtn = AH.MakeButton(header, "Full Scan Ready", 130)
     scanBtn:SetPoint("RIGHT", close, "LEFT", -6, 0)
     scanBtn:SetScript("OnClick", function()
         AH.StartFullScan()
     end)
+    mainFrame.scanBtn = scanBtn
     local stopBtn = AH.MakeButton(header, "Stop", 52)
     stopBtn:SetPoint("RIGHT", scanBtn, "LEFT", -6, 0)
     stopBtn:SetScript("OnClick", function()
@@ -392,6 +393,12 @@ local function CreateMainFrame()
     mainFrame:SetScript("OnHide", function()
         SavePos()
     end)
+    mainFrame:SetScript("OnUpdate", function(self, elapsed)
+        self._coolAcc = (self._coolAcc or 0) + (elapsed or 0)
+        if self._coolAcc < 0.5 then return end
+        self._coolAcc = 0
+        AH.RefreshGetAllButton()
+    end)
 
     RestorePos()
     AH.frame = mainFrame
@@ -416,6 +423,24 @@ function AH.RaiseAboveAuctionFrame()
     if AuctionFrame and AuctionFrame:IsShown() and (not GokoxAHDB or not GokoxAHDB.pos) then
         mainFrame:ClearAllPoints()
         mainFrame:SetPoint("TOPLEFT", AuctionFrame, "TOPRIGHT", 8, 0)
+    end
+end
+
+function AH.RefreshGetAllButton()
+    if not mainFrame or not mainFrame.scanBtn then return end
+    local realm = AH.GetRealmDB and AH.GetRealmDB()
+    local canAll = false
+    if CanSendAuctionQuery then
+        local _, all = CanSendAuctionQuery()
+        canAll = all and true or false
+    end
+    local left = 0
+    if AH.GetAllCooldownLeft then
+        left = AH.GetAllCooldownLeft(realm and realm.lastGetAll, AH.Now and AH.Now() or 0, canAll)
+    end
+    local label = AH.FormatGetAllStatus and AH.FormatGetAllStatus(left) or "Full Scan"
+    if mainFrame.scanBtn.label then
+        mainFrame.scanBtn.label:SetText(label)
     end
 end
 

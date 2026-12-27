@@ -142,7 +142,7 @@ ICC and Ruby Sanctum boss overviews for **10N**, **10H**, **25N**, and **25H**. 
 
 See `GokoxBossGuide/README.txt` for install notes and chat shortcuts.
 
-### GokoxAH (v2.0)
+### GokoxAH (v2.1)
 
 Auction House helper for Warmane. `GokoxAH` is a tiny always-loaded stub (tooltips, AH button, slash). `GokoxAH_Core` is Load on Demand and loads when you open the Auction House, open a profession window, or type `/gah`. The window opens automatically with the Auction House unless you turn that off. Keep both folders enabled.
 
@@ -161,12 +161,16 @@ Auction House helper for Warmane. `GokoxAH` is a tiny always-loaded stub (toolti
 - Persistent price change log (newest 500) and per-item timestamped snapshots
 - Invest views: dips vs average, vendor flips, biggest drops/spikes, price log, and market resets
 - Market depth snapshots and a reset calculator with a 5% AH cut, ROI, and max-budget filter
+- Price guardrails: vendor floor, bait skip, and 35% crash confirm
+- Smart scans: getAll cooldown countdown, stale >24h flags, and skip-fresh batch scans
 
 **Slash commands**
 - `/gah` or `/gokoxah` — toggle the Auction House window
 - `/gah scan` — full scan (Auction House must be open)
 - `/gah sell`, `/gah buy`, `/gah cancel`, `/gah craft`, `/gah invest` — open that tab
 - `/gah autoopen` — toggle auto-open with the Auction House
+- `/gah skipfresh` — toggle skip-fresh batch scans
+- `/gah vendorfloor` — toggle vendor-floor protection
 - `/gah help` — list commands
 
 ### GokoxHub (v1.2)

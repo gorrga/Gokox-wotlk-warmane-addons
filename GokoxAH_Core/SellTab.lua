@@ -141,6 +141,9 @@ local function MaxStack(itemId, link)
 end
 
 function AH.VendorSafeFloor(vendorPrice)
+    if AH.VendorFloorPrice then
+        return AH.VendorFloorPrice(vendorPrice)
+    end
     vendorPrice = tonumber(vendorPrice) or 0
     if vendorPrice <= 0 then return 1 end
     return math.ceil(vendorPrice / 0.95)
@@ -188,8 +191,19 @@ function AH.BuildNonConsumablePostQueue(items, priceFor, options)
                 market = tonumber(priceFor[item.itemId] or priceFor[item.name]) or 0
             end
             local vendor = tonumber(item.vendorPrice) or 0
-            if market > 0 or vendor > 0 then
-                local unit = AH.SafeSellUnit(market, vendor, options)
+            local avg = item.avgPrice
+            if (not avg or avg <= 0) and item.itemId and AH.GetItemRecord then
+                local rec = AH.GetItemRecord(item.itemId)
+                avg = rec and rec.avgPrice
+            end
+            local auctions = market > 0 and { { unit = market, count = 1 } } or {}
+            local guard = AH.ApplySellGuardrails and AH.ApplySellGuardrails(auctions, avg, vendor, market, options)
+            if guard and guard.betterVendored then
+                options._skippedVendor = (options._skippedVendor or 0) + 1
+            elseif guard and guard.crash then
+                options._skippedCrash = (options._skippedCrash or 0) + 1
+            elseif market > 0 or vendor > 0 then
+                local unit = (guard and guard.unit) or AH.SafeSellUnit(market, vendor, options)
                 local maxStack = tonumber(item.maxStack) or 1
                 if maxStack < 1 then maxStack = 1 end
                 local count = tonumber(item.count) or 1
@@ -323,8 +337,22 @@ local function FillPostFields()
     local rec = AH.GetItemRecord(selected.itemId)
     local player = AH.PlayerName and AH.PlayerName() or nil
     local lowest = AH.LowestUnitPrice(liveAuctions, true, player) or LowestUnit(liveAuctions)
-    local quote = AH.ComputeSellQuote(lowest, rec and rec.currentMin, selected.vendorPrice or (rec and rec.vendorPrice), opt)
+    local vendor = selected.vendorPrice or (rec and rec.vendorPrice)
+    local quote
+    if AH.ApplySellGuardrails then
+        quote = AH.ApplySellGuardrails(liveAuctions, rec and rec.avgPrice, vendor, rec and rec.currentMin, opt)
+    else
+        quote = AH.ComputeSellQuote(lowest, rec and rec.currentMin, vendor, opt)
+    end
     local unit = quote.unit or 0
+    selected._guard = quote
+    if s.guardText then
+        local bits = {}
+        if quote.betterVendored then bits[#bits + 1] = "|cffff5555Better vendored|r" end
+        if quote.baitSkipped then bits[#bits + 1] = "|cffe0c56eBait skipped|r" end
+        if quote.crash then bits[#bits + 1] = "|cffff555535%+ below avg|r" end
+        s.guardText:SetText(table.concat(bits, "   "))
+    end
     local maxStack = selected.maxStack or MaxStack(selected.itemId, selected.link)
     local stack = tonumber(s.stackBox:GetText()) or math.min(selected.count or 1, maxStack)
     if stack < 1 then stack = 1 end
@@ -410,7 +438,13 @@ local function RefreshBagList()
         row.cols[2]:SetText(tostring(item.count or 0))
         if rec and rec.currentMin then
             row.cols[3]:SetText(AH.FormatMoney(rec.currentMin))
-            row.cols[4]:SetText(AH.FormatDelta(rec.deltaPct, rec.prevMin == nil))
+            local delta = AH.FormatDelta(rec.deltaPct, rec.prevMin == nil)
+            if AH.IsStaleScan and AH.IsStaleScan(rec.lastScanTime) then
+                delta = "|cffe0c56eStale|r"
+            elseif AH.IsBetterVendored and AH.IsBetterVendored(rec.currentMin, item.vendorPrice or rec.vendorPrice, Options()) then
+                delta = "|cffff5555Vend|r"
+            end
+            row.cols[4]:SetText(delta)
         else
             row.cols[3]:SetText("|cff8b93a3—|r")
             row.cols[4]:SetText("|cff8b93a3—|r")
@@ -488,6 +522,17 @@ local function PostCurrent()
     if buyout <= 0 then
         AH.Print("Set a buyout price first.")
         return false
+    end
+    local rec = AH.GetItemRecord(selected.itemId)
+    local unit = buyout / math.max(stack, 1)
+    if rec and AH.IsCrashPrice and AH.IsCrashPrice(unit, rec.avgPrice, Options()) then
+        if not selected._crashArmed then
+            selected._crashArmed = true
+            AH.Print("35%+ below avg. Click Post again to confirm.")
+            if ui.guardText then ui.guardText:SetText("|cffff555535%+ below avg — click Post again|r") end
+            return false
+        end
+        selected._crashArmed = false
     end
     if not bid or bid <= 0 then bid = buyout end
     if bid > buyout then bid = buyout end
@@ -702,6 +747,9 @@ function AH.SellTab_Create(parent)
     local scanStatus = right:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     scanStatus:SetPoint("TOPLEFT", 8, -22)
     scanStatus:SetText("")
+    local guardText = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    guardText:SetPoint("TOPLEFT", 280, -46)
+    guardText:SetText("")
 
     local waiter = CreateFrame("Frame", nil, pane)
 
@@ -716,6 +764,7 @@ function AH.SellTab_Create(parent)
         buyoutBox = buyoutBox,
         bidBox = bidBox,
         scanStatus = scanStatus,
+        guardText = guardText,
         depositText = depositText,
         netText = netText,
         durBtn = durBtn,
@@ -828,15 +877,53 @@ function AH.SellTab_PostNonCons()
         AH.Print("No sellable non-consumable items in your bags.")
         return
     end
-    local names = {}
+    local names, freshSkipped = {}, 0
+    local opt = Options()
+    local now = AH.Now and AH.Now() or 0
     for _, item in ipairs(eligible) do
-        names[#names + 1] = item.name
+        local rec = item.itemId and AH.GetItemRecord(item.itemId)
+        item.avgPrice = rec and rec.avgPrice
+        item.lastScanTime = rec and rec.lastScanTime
+        if opt.skipFresh ~= false and AH.IsFreshScan and AH.IsFreshScan(rec and rec.lastScanTime, now, opt.freshSec or 300) then
+            freshSkipped = freshSkipped + 1
+        else
+            names[#names + 1] = item.name
+        end
+    end
+    local function FinishQueue()
+        nonConsScanning = false
+        local qopt = Options()
+        qopt._skippedVendor = 0
+        qopt._skippedCrash = 0
+        nonConsQueue = AH.BuildNonConsumablePostQueue(eligible, function(item)
+            return PriceForItem(item, liveMins)
+        end, qopt)
+        nonConsReady = #nonConsQueue > 0
+        if freshSkipped > 0 then
+            AH.Print("Skipped " .. freshSkipped .. " fresh item(s) scanned in the last few minutes.")
+        end
+        if (qopt._skippedVendor or 0) > 0 then
+            AH.Print("Skipped " .. qopt._skippedVendor .. " item(s) that are better vendored.")
+        end
+        if (qopt._skippedCrash or 0) > 0 then
+            AH.Print("Skipped " .. qopt._skippedCrash .. " item(s) priced 35%+ below average.")
+        end
+        if nonConsReady then
+            AH.Print("Non-consumable queue ready. Click Post Non-Cons to post the next item.")
+        else
+            AH.Print("No priced non-consumables to post.")
+        end
+        UpdateNonConsStatus()
     end
     nonConsScanning = true
     nonConsReady = false
     nonConsQueue = {}
     UpdateNonConsStatus()
     local liveMins = {}
+    if #names == 0 then
+        FinishQueue()
+        return
+    end
     AH.StartQueueScan(names, function(name, auctions)
         local best = LowestUnit(auctions)
         if best and best > 0 then
@@ -847,19 +934,7 @@ function AH.SellTab_PostNonCons()
                 end
             end
         end
-    end, function()
-        nonConsScanning = false
-        nonConsQueue = AH.BuildNonConsumablePostQueue(eligible, function(item)
-            return PriceForItem(item, liveMins)
-        end, Options())
-        nonConsReady = #nonConsQueue > 0
-        if nonConsReady then
-            AH.Print("Non-consumable queue ready. Click Post Non-Cons to post the next item.")
-        else
-            AH.Print("No priced non-consumables to post.")
-        end
-        UpdateNonConsStatus()
-    end)
+    end, FinishQueue)
 end
 
 function AH.SellTab_Refresh()

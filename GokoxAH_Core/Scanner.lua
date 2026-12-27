@@ -382,6 +382,9 @@ local function Pump()
             scanner.mode = "full"
             scanner.getAllTried = true
             scanner.label = "Full scan (getAll)"
+            if AH.GetRealmDB and AH.MarkGetAllScan then
+                AH.MarkGetAllScan(AH.GetRealmDB(), AH.Now and AH.Now() or 0)
+            end
             SendQuery("", 0, true, false)
         else
             StartPaged()

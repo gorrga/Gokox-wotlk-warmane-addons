@@ -28,6 +28,7 @@ function time() return 1700000000 end
 
 dofile("GokoxAH/AutoOpen.lua")
 dofile("GokoxAH_Core/Pricing.lua")
+dofile("GokoxAH_Core/Guardrails.lua")
 dofile("GokoxAH_Core/Depth.lua")
 dofile("GokoxAH_Core/AuctionAPI.lua")
 dofile("GokoxAH_Core/BagFilter.lua")
@@ -43,7 +44,7 @@ function AH.GetRealmDB()
     local key = "Icecrown-Alliance"
     local realm = GokoxAHDB.realms[key]
     if type(realm) ~= "table" then
-        realm = { items = {}, lastFullScan = 0, changeLog = {}, depth = {} }
+        realm = { items = {}, lastFullScan = 0, lastGetAll = 0, changeLog = {}, depth = {} }
         GokoxAHDB.realms[key] = realm
     end
     realm.items = realm.items or {}
@@ -475,6 +476,51 @@ ok(AH.PageNeedsRetry({ { name = "Dreamfoil", owner = nil } }, true) == true, "ni
 ok(AH.PageNeedsRetry({ { name = "Dreamfoil", owner = "Ann" } }, true) == false, "complete row does not retry")
 
 ---------------------------------------------------------------------------
+-- Price guardrails and smart scans
+---------------------------------------------------------------------------
+ok(AH.VendorFloorPrice(95) == 100, "vendor floor ceil(vendor / 0.95)")
+ok(AH.IsBetterVendored(100, 95, { vendorFloor = true }) == true, "live min at vendor floor is better vendored")
+ok(AH.IsBetterVendored(200, 95, { vendorFloor = true }) == false, "live min above vendor floor is sellable")
+ok(AH.IsBetterVendored(100, 95, { vendorFloor = false }) == false, "vendor floor can be disabled")
+
+local baitAuctions = {
+    { unit = 1000, count = 1 },
+    { unit = 10000, count = 20 },
+    { unit = 10100, count = 20 },
+}
+local normal, skipped = AH.DetectBait(baitAuctions, 10000, { baitPct = 50 })
+ok(skipped == true, "bait detector skips a 1000c listing under 50% of avg")
+ok(normal == 10000, "bait detector undercuts the first normal listing")
+
+local crashGuard = AH.ApplySellGuardrails({ { unit = 5000, count = 1 } }, 10000, 50, 5000, { crashPct = 35, undercutMode = "copper", undercutCopper = 1 })
+ok(crashGuard.crash == true, "35%+ below avg is flagged as a crash")
+local safeGuard = AH.ApplySellGuardrails({ { unit = 9000, count = 1 } }, 10000, 50, 9000, { crashPct = 35, undercutMode = "copper", undercutCopper = 1 })
+ok(safeGuard.crash == false, "price near average is not a crash")
+
+local vendQueue = AH.BuildNonConsumablePostQueue({
+    { itemId = 1, name = "Grey Ore", itemType = "Trade Goods", rarity = 1, count = 5, maxStack = 20, vendorPrice = 1000 },
+}, { [1] = 900 }, { vendorFloor = true, undercutMode = "copper", undercutCopper = 1 })
+ok(#vendQueue == 0, "Post Non-Cons skips items at or below vendor floor")
+
+ok(AH.GetAllCooldownLeft(1000, 1000 + 166, false, 900) == 734, "getAll cooldown counts down from persisted stamp")
+ok(AH.FormatGetAllStatus(0) == "Full Scan Ready", "ready status when cooldown is done")
+ok(AH.FormatGetAllStatus(734) == "Full Scan (12m 14s)", "cooldown status shows minutes and seconds")
+ok(AH.GetAllCooldownLeft(1000, 2000, true, 900) == 0, "CanSendAuctionQuery canQueryAll clears the cooldown")
+
+ok(AH.IsStaleScan(1000, 1000 + 24 * 60 * 60 + 1) == true, "scan older than 24h is stale")
+ok(AH.IsStaleScan(1000, 1000 + 60) == false, "recent scan is not stale")
+
+local freshEntries = {
+    { name = "Dreamfoil", lastScanTime = 10000 },
+    { name = "Icecap", lastScanTime = 10000 - 400 },
+}
+local toScan, fresh = AH.SplitFreshBatch(freshEntries, 10000, { skipFresh = true, freshSec = 300 })
+ok(#fresh == 1 and fresh[1].name == "Dreamfoil", "skip-fresh keeps items scanned within 5 minutes")
+ok(#toScan == 1 and toScan[1].name == "Icecap", "skip-fresh still scans stale batch items")
+local allScan = AH.SplitFreshBatch(freshEntries, 10000, { skipFresh = false, freshSec = 300 })
+ok(#allScan == 2, "skip-fresh can be disabled")
+
+---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs
 ---------------------------------------------------------------------------
 local forbidden = {
@@ -502,6 +548,7 @@ local files = {
     "GokoxAH/GokoxAH.lua",
     "GokoxAH/AutoOpen.lua",
     "GokoxAH_Core/Pricing.lua",
+    "GokoxAH_Core/Guardrails.lua",
     "GokoxAH_Core/AuctionAPI.lua",
     "GokoxAH_Core/BagFilter.lua",
     "GokoxAH_Core/Depth.lua",

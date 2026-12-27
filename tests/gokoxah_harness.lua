@@ -521,6 +521,102 @@ local allScan = AH.SplitFreshBatch(freshEntries, 10000, { skipFresh = false, fre
 ok(#allScan == 2, "skip-fresh can be disabled")
 
 ---------------------------------------------------------------------------
+-- SellTab_SelectItem must call the local RefreshBagList, not a nil global
+---------------------------------------------------------------------------
+function AH.InitDB()
+    GokoxAHDB.options = GokoxAHDB.options or {}
+    return GokoxAHDB
+end
+function GetContainerNumSlots() return 0 end
+AH.IsAuctionHouseOpen = function() return false end
+AH.GetItemRecord = function() return nil end
+AH.FormatMoney = AH.FormatMoney or function(c) return tostring(c or 0) end
+AH.NetAfterCut = AH.NetAfterCut or function(g) return (g or 0) * 0.95 end
+
+local function DummyBox()
+    local text = "1"
+    return {
+        GetText = function() return text end,
+        SetText = function(_, v) text = tostring(v) end,
+    }
+end
+local function DummyFS()
+    return { SetText = function() end }
+end
+AH.ui = AH.ui or {}
+AH.ui.sell = {
+    bagChild = { SetHeight = function() end },
+    compChild = { SetHeight = function() end },
+    stackBox = DummyBox(),
+    stacksBox = DummyBox(),
+    buyoutBox = DummyBox(),
+    bidBox = DummyBox(),
+    depositText = DummyFS(),
+    netText = DummyFS(),
+    guardText = DummyFS(),
+    scanStatus = DummyFS(),
+}
+local selectOk, selectErr = pcall(AH.SellTab_SelectItem, {
+    itemId = 13463,
+    name = "Dreamfoil",
+    link = "item:13463",
+    count = 20,
+    maxStack = 20,
+    vendorPrice = 50,
+})
+ok(selectOk, "SellTab_SelectItem runs without nil RefreshBagList (" .. tostring(selectErr) .. ")")
+
+local function localFunctionNames(path)
+    local names = {}
+    local f = io.open(path, "r")
+    local body = f:read("*a")
+    f:close()
+    for name in string.gmatch(body, "\nlocal function ([%w_]+)") do
+        names[name] = true
+    end
+    for name in string.gmatch(body, "\nlocal ([%w_]+)%s*=") do
+        names[name] = true
+    end
+    return names
+end
+
+local addonLua = {
+    "GokoxAH/GokoxAH.lua",
+    "GokoxAH/AutoOpen.lua",
+    "GokoxAH_Core/Pricing.lua",
+    "GokoxAH_Core/Guardrails.lua",
+    "GokoxAH_Core/AuctionAPI.lua",
+    "GokoxAH_Core/BagFilter.lua",
+    "GokoxAH_Core/Depth.lua",
+    "GokoxAH_Core/Columns.lua",
+    "GokoxAH_Core/Scanner.lua",
+    "GokoxAH_Core/ShoppingImport.lua",
+    "GokoxAH_Core/SellTab.lua",
+    "GokoxAH_Core/BuyTab.lua",
+    "GokoxAH_Core/CancelTab.lua",
+    "GokoxAH_Core/CraftTab.lua",
+    "GokoxAH_Core/InvestTab.lua",
+    "GokoxAH_Core/UI.lua",
+}
+for _, path in ipairs(addonLua) do
+    local listing = ""
+    local pipe = io.popen("luac5.1 -l " .. path)
+    if pipe then
+        listing = pipe:read("*a") or ""
+        pipe:close()
+    end
+    local locals = localFunctionNames(path)
+    local bad = {}
+    for g in string.gmatch(listing, "GETGLOBAL%s+%d+%s+%-%d+%s+; ([%w_]+)") do
+        if locals[g] then bad[#bad + 1] = g end
+    end
+    -- Also catch chunk locals referenced before declaration via GETGLOBAL of that name.
+    ok(#bad == 0, path .. " has no GETGLOBAL of a local (" .. table.concat(bad, ",") .. ")")
+end
+ok(rawget(_G, "RefreshBagList") == nil, "RefreshBagList is not an accidental global")
+ok(rawget(_G, "liveMins") == nil, "liveMins is not an accidental global")
+
+---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs
 ---------------------------------------------------------------------------
 local forbidden = {

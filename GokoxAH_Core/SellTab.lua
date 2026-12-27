@@ -15,6 +15,7 @@ local nonConsQueue = {}
 local nonConsReady = false
 local nonConsScanning = false
 local sellScanTip
+local RefreshBagList
 
 local function Options()
     AH.InitDB()
@@ -414,7 +415,7 @@ function AH.SellTab_SelectItem(item, keepStacks)
     end
 end
 
-local function RefreshBagList()
+RefreshBagList = function()
     local ui = AH.ui
     if not ui or not ui.sell then return end
     local _, order = BagSnapshot()
@@ -890,6 +891,7 @@ function AH.SellTab_PostNonCons()
             names[#names + 1] = item.name
         end
     end
+    local liveMins = {}
     local function FinishQueue()
         nonConsScanning = false
         local qopt = Options()
@@ -919,7 +921,6 @@ function AH.SellTab_PostNonCons()
     nonConsReady = false
     nonConsQueue = {}
     UpdateNonConsStatus()
-    local liveMins = {}
     if #names == 0 then
         FinishQueue()
         return

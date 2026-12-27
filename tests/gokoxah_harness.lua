@@ -30,6 +30,7 @@ dofile("GokoxAH/AutoOpen.lua")
 dofile("GokoxAH_Core/Pricing.lua")
 dofile("GokoxAH_Core/Depth.lua")
 dofile("GokoxAH_Core/AuctionAPI.lua")
+dofile("GokoxAH_Core/BagFilter.lua")
 dofile("GokoxAH_Core/Columns.lua")
 dofile("GokoxAH_Core/ShoppingImport.lua")
 dofile("GokoxAH_Core/SellTab.lua")
@@ -235,9 +236,9 @@ for name, layout in pairs(AH.COL) do
     local aligned, err = AH.ColumnLayoutsAligned(layout)
     ok(aligned, "layout " .. name .. " aligned (" .. tostring(err) .. ")")
 end
-ok(AH.COL.sellComp.row[2] == AH.COL.sellComp.header[2], "competing Unit row matches header")
-ok(AH.COL.sellComp.row[3] == AH.COL.sellComp.header[3], "competing Buyout row matches header")
-ok((AH.COL.sellComp.row[3] - AH.COL.sellComp.row[2]) >= 110, "competing Unit/Buyout have room for gold strings")
+ok(AH.COL.sellComp.row[3] == AH.COL.sellComp.header[3], "competing Unit row matches header")
+ok(AH.COL.sellComp.row[4] == AH.COL.sellComp.header[4], "competing Seller row matches header")
+ok(AH.COL.sellComp.widths[3] >= 110, "competing Unit column has room for gold strings")
 ok(AH.COL.sellBag.row[4] + AH.COL.sellBag.widths[4] <= AH.COL.sellBag.clipRight, "bag % column fits in the scroll area")
 ok(AH.COL.sellBag.header[4] == 300, "bag % header sits inside the pane")
 ok(AH.COL.investResets ~= nil, "invest reset layout exists")
@@ -397,8 +398,9 @@ local paged = AH.AuctionQueryArgs("", 2, false)
 ok(#paged == 10, "paged query uses 10 arguments")
 ok(paged[1] == "", "paged query name is arg 1")
 ok(paged[7] == 2, "paged query page is arg 7")
-ok(paged[8] == 0, "paged query isUsable is arg 8")
-ok(paged[9] == 0, "paged query qualityIndex is arg 9")
+ok(paged[8] == nil, "paged query isUsable is nil (arg 8)")
+ok(paged[9] == nil, "paged query qualityIndex is nil, not 0 (arg 9)")
+ok(paged[4] == nil and paged[5] == nil and paged[6] == nil, "unused class/slot filters are nil")
 ok(paged[10] == false, "paged query getAll is arg 10")
 
 local getAll = AH.AuctionQueryArgs("", 0, true)
@@ -422,6 +424,55 @@ ok(exact[1].name == "Dreamfoil" and exact[2].name == "dreamfoil", "exact-name fi
 local scannerSrc = io.open("GokoxAH_Core/Scanner.lua", "r"):read("*a")
 ok(not scannerSrc:find("page or 0, nil, nil, getAll", 1, true), "Scanner.lua does not use the post-7.0.3 QueryAuctionItems signature")
 ok(scannerSrc:find("SendAuctionQuery", 1, true) ~= nil, "Scanner.lua sends queries through the 3.3.5a helper")
+ok(scannerSrc:find("CanQueryAuction", 1, true) ~= nil, "Scanner.lua throttles with CanSendAuctionQuery")
+ok(scannerSrc:find("StopScan", 1, true) ~= nil, "Scanner.lua exposes StopScan")
+ok(scannerSrc:find("PageNeedsRetry", 1, true) ~= nil, "Scanner.lua retries incomplete pages")
+
+---------------------------------------------------------------------------
+-- Soulbound tooltip filter, ETA state, auto-undercut sell quote
+---------------------------------------------------------------------------
+ok(AH.TooltipLineIsBound("Soulbound") == true, "Soulbound line is bound")
+ok(AH.TooltipLineIsBound("Quest Item") == true, "Quest Item line is bound")
+ok(AH.TooltipLineIsBound("Conjured Item") == true, "Conjured Item line is bound")
+ok(AH.TooltipLineIsBound("Binds to account") == true, "Bind to Account line is bound")
+ok(AH.TooltipLineIsBound("Binds when equipped") == false, "BoE line stays sellable")
+ok(AH.TooltipLinesAreBound({ "Dreamfoil", "Binds when equipped" }) == false, "BoE tooltip is not bound")
+ok(AH.TooltipLinesAreBound({ "Hearthstone", "Soulbound" }) == true, "soulbound tooltip is bound")
+
+ok(AH.IsAuctionableBagItem({ link = "item:1", count = 1, tooltipLines = { "Binds when equipped" } }) == true, "unbound BoE is auctionable")
+ok(AH.IsAuctionableBagItem({ link = "item:1", count = 1, tooltipLines = { "Soulbound" } }) == false, "soulbound bag item is rejected")
+ok(AH.IsAuctionableBagItem({ link = "item:1", count = 1, damaged = true, tooltipLines = {} }) == false, "damaged item is rejected")
+ok(AH.IsAuctionableBagItem({ link = "item:1", count = 1, locked = true, tooltipLines = {} }) == false, "locked slot is rejected")
+ok(AH.IsAuctionableBagItem({ count = 0 }) == false, "empty slot is rejected")
+
+ok(AH.FormatETA(12) == "12s", "ETA formats seconds")
+ok(AH.FormatETA(75) == "1m 15s", "ETA formats minutes")
+ok(AH.ScanETA(2, 10, 1.5) == 12, "ETA uses remaining queries times average")
+local status = AH.ScanStatusText({ running = true, kind = "page", label = "Full scan", page = 3, pages = 12, eta = 18 })
+ok(status:find("Page 3 / 12", 1, true) ~= nil, "status shows Page X / Y")
+ok(status:find("18s", 1, true) ~= nil, "status shows ETA")
+local itemStatus = AH.ScanStatusText({ running = true, kind = "item", label = "Scanning Dreamfoil", eta = 2 })
+ok(itemStatus:find("Scanning Dreamfoil", 1, true) ~= nil, "item scan status names the item")
+
+local grouped = AH.GroupCompetition({
+    { name = "Dreamfoil", count = 20, unit = 1000, buyout = 20000, owner = "Ann" },
+    { name = "Dreamfoil", count = 20, unit = 1000, buyout = 20000, owner = "Bob" },
+    { name = "Dreamfoil", count = 5, unit = 900, buyout = 4500, owner = "Gokox" },
+}, "Gokox")
+ok(#grouped == 2, "competition groups by unit and stack")
+ok(grouped[1].unit == 900 and grouped[1].yours == true, "own cheapest group is highlighted")
+ok(grouped[2].available == 40, "grouped available count sums stacks")
+
+local quote = AH.ComputeSellQuote(10000, 12000, 50, { undercutMode = "copper", undercutCopper = 1 })
+ok(quote.unit == 9999 and quote.source == "live", "live lowest undercuts by 1c")
+local fallback = AH.ComputeSellQuote(0, 8000, 50, { undercutMode = "copper", undercutCopper = 1 })
+ok(fallback.source == "saved" and fallback.unit == 7999, "zero auctions fall back to saved market")
+local vendorQuote = AH.ComputeSellQuote(0, 0, 100, { undercutMode = "copper", undercutCopper = 1, vendorMultiplier = 4 })
+ok(vendorQuote.source == "vendor" and vendorQuote.market == 400, "no market uses vendor multiplier")
+
+ok(AH.PageNeedsRetry({ { name = nil } }, false) == true, "nil item name needs retry")
+ok(AH.PageNeedsRetry({ { name = "Dreamfoil", owner = nil } }, true) == true, "nil owner needs retry on item scans")
+ok(AH.PageNeedsRetry({ { name = "Dreamfoil", owner = "Ann" } }, true) == false, "complete row does not retry")
 
 ---------------------------------------------------------------------------
 -- Static scan: zero Retail / Cataclysm APIs
@@ -452,6 +503,7 @@ local files = {
     "GokoxAH/AutoOpen.lua",
     "GokoxAH_Core/Pricing.lua",
     "GokoxAH_Core/AuctionAPI.lua",
+    "GokoxAH_Core/BagFilter.lua",
     "GokoxAH_Core/Depth.lua",
     "GokoxAH_Core/Columns.lua",
     "GokoxAH_Core/Scanner.lua",

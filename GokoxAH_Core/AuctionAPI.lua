@@ -1,6 +1,7 @@
 --[[
   WotLK 3.3.5a Auction House API helpers.
   QueryAuctionItems(name, minLevel, maxLevel, invTypeIndex, classIndex, subclassIndex, page, isUsable, qualityIndex, getAll)
+  Unused filters MUST be nil. Passing 0 for qualityIndex is treated as Poor-only on 3.3.5a.
 ]]
 
 GokoxAH = GokoxAH or {}
@@ -11,12 +12,12 @@ function AH.AuctionQueryArgs(name, page, getAll)
         name or "",
         nil, -- minLevel
         nil, -- maxLevel
-        0,   -- invTypeIndex
-        0,   -- classIndex
-        0,   -- subclassIndex
+        nil, -- invTypeIndex (nil = any; 0 is not "all")
+        nil, -- classIndex
+        nil, -- subclassIndex
         page or 0,
-        0,   -- isUsable (0 = no restriction)
-        0,   -- qualityIndex (0 = poor or better)
+        nil, -- isUsable (nil = no restriction)
+        nil, -- qualityIndex (nil = any quality; 0 = Poor-only on 3.3.5a)
         getAll and true or false,
     }
 end
@@ -26,6 +27,17 @@ function AH.SendAuctionQuery(name, page, getAll)
     local a = AH.AuctionQueryArgs(name, page, getAll)
     QueryAuctionItems(a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
     return true
+end
+
+function AH.CanQueryAuction(needAll)
+    if not CanSendAuctionQuery then return false, false end
+    local canQuery, canQueryAll = CanSendAuctionQuery()
+    canQuery = canQuery and true or false
+    canQueryAll = canQueryAll and true or false
+    if needAll then
+        return canQuery and canQueryAll, canQueryAll
+    end
+    return canQuery, canQueryAll
 end
 
 function AH.NamesEqual(a, b)
@@ -67,4 +79,158 @@ function AH.ReadAuctionItemInfo(list, index)
         itemId = itemId,
         hasAllInfo = hasAllInfo,
     }
+end
+
+function AH.AuctionRowIncomplete(row, needOwner)
+    if not row then return true end
+    if not row.name or row.name == "" then return true end
+    if needOwner and (not row.owner or row.owner == "") then return true end
+    return false
+end
+
+function AH.PageNeedsRetry(rows, needOwner)
+    for _, row in ipairs(rows or {}) do
+        if AH.AuctionRowIncomplete(row, needOwner) then
+            return true
+        end
+    end
+    return false
+end
+
+function AH.FormatETA(seconds)
+    seconds = tonumber(seconds) or 0
+    if seconds < 0 then seconds = 0 end
+    if seconds < 1 then return "<1s" end
+    if seconds < 60 then return tostring(math.floor(seconds + 0.5)) .. "s" end
+    local mins = math.floor(seconds / 60)
+    local secs = math.floor(seconds % 60)
+    return string.format("%dm %02ds", mins, secs)
+end
+
+-- done/total are completed query units. avgSec is measured seconds per query.
+function AH.ScanETA(done, total, avgSec)
+    done = tonumber(done) or 0
+    total = tonumber(total) or 0
+    avgSec = tonumber(avgSec) or 0
+    if total <= 0 or avgSec <= 0 then return nil end
+    local left = total - done
+    if left < 0 then left = 0 end
+    return left * avgSec
+end
+
+function AH.ScanStatusText(state)
+    state = state or {}
+    if not state.running then
+        return state.idleText or "Idle"
+    end
+    local label = state.label or "Scanning"
+    local progress = ""
+    if state.kind == "page" or state.kind == "full" then
+        if state.pages and state.pages > 0 then
+            progress = string.format("Page %d / %d", state.page or 0, state.pages)
+        elseif state.kind == "full" then
+            progress = "Full scan"
+        end
+    elseif state.kind == "queue" or state.kind == "item" then
+        if state.total and state.total > 0 then
+            progress = string.format("Item %d / %d", state.index or 0, state.total)
+        end
+    end
+    local eta = ""
+    if state.eta then
+        eta = " (~" .. AH.FormatETA(state.eta) .. " left)"
+    end
+    if progress ~= "" then
+        return label .. "  " .. progress .. eta
+    end
+    return label .. eta
+end
+
+function AH.GroupCompetition(auctions, playerName)
+    local groups, order = {}, {}
+    playerName = playerName and string.lower(playerName) or nil
+    for _, a in ipairs(auctions or {}) do
+        local unit = tonumber(a.unit) or 0
+        local stack = tonumber(a.count) or 0
+        if unit > 0 and stack > 0 then
+            local key = tostring(unit) .. ":" .. tostring(stack)
+            local g = groups[key]
+            if not g then
+                g = {
+                    unit = unit,
+                    count = stack,
+                    available = 0,
+                    buyout = unit * stack,
+                    owners = {},
+                    yours = false,
+                    name = a.name,
+                    link = a.link,
+                    itemId = a.itemId,
+                    index = a.index,
+                }
+                groups[key] = g
+                order[#order + 1] = g
+            end
+            g.available = g.available + stack
+            if a.owner and a.owner ~= "" then
+                g.owners[a.owner] = true
+                if playerName and string.lower(a.owner) == playerName then
+                    g.yours = true
+                end
+            end
+            if a.index and (not g.index or a.index < g.index) then
+                g.index = a.index
+            end
+        end
+    end
+    table.sort(order, function(a, b)
+        if a.unit == b.unit then return a.count < b.count end
+        return a.unit < b.unit
+    end)
+    for _, g in ipairs(order) do
+        local names = {}
+        for owner in pairs(g.owners) do names[#names + 1] = owner end
+        table.sort(names)
+        g.owner = table.concat(names, ", ")
+    end
+    return order
+end
+
+function AH.LowestUnitPrice(auctions, skipOwn, playerName)
+    local best
+    playerName = playerName and string.lower(playerName) or nil
+    for _, a in ipairs(auctions or {}) do
+        local unit = tonumber(a.unit) or 0
+        local mine = skipOwn and playerName and a.owner and string.lower(a.owner) == playerName
+        if unit > 0 and not mine then
+            if not best or unit < best then best = unit end
+        end
+    end
+    return best
+end
+
+-- Auto-undercut quote for the Sell tab.
+function AH.ComputeSellQuote(liveLowest, savedMin, vendorPrice, options)
+    options = options or {}
+    local market = tonumber(liveLowest) or 0
+    local source = "live"
+    if market <= 0 then
+        market = tonumber(savedMin) or 0
+        source = "saved"
+    end
+    if market <= 0 and vendorPrice and vendorPrice > 0 then
+        market = math.floor(vendorPrice * (options.vendorMultiplier or 4) + 0.5)
+        source = "vendor"
+    end
+    local unit = 0
+    if market > 0 then
+        if AH.SafeSellUnit then
+            unit = AH.SafeSellUnit(market, vendorPrice, options)
+        elseif AH.UndercutPrice then
+            unit = AH.UndercutPrice(market, options.undercutMode, options.undercutCopper, options.undercutPct)
+        else
+            unit = market
+        end
+    end
+    return { unit = unit, market = market, source = source }
 end

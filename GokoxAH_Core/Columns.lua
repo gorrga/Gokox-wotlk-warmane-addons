@@ -15,9 +15,9 @@ AH.COL = {
         hideIcon = false,
     },
     sellComp = {
-        header = { 8, 64, 186, 314 },
-        row    = { 8, 64, 186, 314 },
-        widths = { 50, 116, 122, 180 },
+        header = { 8, 58, 120, 250 },
+        row    = { 8, 58, 120, 250 },
+        widths = { 46, 56, 124, 170 },
         hideIcon = true,
     },
     buyResults = {

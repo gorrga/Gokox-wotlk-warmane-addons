@@ -21,6 +21,34 @@ local function Options()
     return GokoxAHDB.options
 end
 
+local bagScanTip
+
+local function BagTip()
+    if bagScanTip then return bagScanTip end
+    if not CreateFrame then return nil end
+    bagScanTip = CreateFrame("GameTooltip", "GokoxAHBagScanTip", nil, "GameTooltipTemplate")
+    bagScanTip:SetOwner(UIParent or bagScanTip, "ANCHOR_NONE")
+    return bagScanTip
+end
+
+local function SlotTooltipLines(bag, slot)
+    local tip = BagTip()
+    if not tip or not tip.SetBagItem then return {} end
+    tip:ClearLines()
+    tip:SetOwner(UIParent or tip, "ANCHOR_NONE")
+    tip:SetBagItem(bag, slot)
+    return AH.ReadBagTooltipLines(tip, "GokoxAHBagScanTip")
+end
+
+local function SlotDamaged(bag, slot)
+    if not GetContainerItemDurability then return false end
+    local cur, max = GetContainerItemDurability(bag, slot)
+    if max and max > 0 and cur and cur < max then
+        return true
+    end
+    return false
+end
+
 local function BagSnapshot()
     local grouped = {}
     local order = {}
@@ -30,11 +58,30 @@ local function BagSnapshot()
         for slot = 1, slots do
             local link = GetContainerItemLink and GetContainerItemLink(bag, slot)
             if link then
-                local _, count = GetContainerItemInfo(bag, slot)
+                local texture, count, locked = GetContainerItemInfo(bag, slot)
                 count = count or 1
                 local itemId = AH.ItemIdFromLink(link)
                 local name = AH.ItemNameFromLink(link)
-                if itemId then
+                local lines = SlotTooltipLines(bag, slot)
+                local itemType, rarity, vendorPrice, maxStack
+                if GetItemInfo then
+                    local infoName, _, quality, _, _, class, _, stack, _, _, vendor = GetItemInfo(link)
+                    name = infoName or name
+                    itemType = class
+                    rarity = quality
+                    vendorPrice = vendor
+                    maxStack = stack
+                end
+                local ok = AH.IsAuctionableBagItem({
+                    link = link,
+                    locked = locked,
+                    count = count,
+                    damaged = SlotDamaged(bag, slot),
+                    tooltipLines = lines,
+                    itemType = itemType,
+                    rarity = rarity,
+                })
+                if itemId and ok then
                     local rec = grouped[itemId]
                     if not rec then
                         rec = {
@@ -44,16 +91,19 @@ local function BagSnapshot()
                             count = 0,
                             bag = bag,
                             slot = slot,
-                            texture = nil,
+                            texture = texture,
+                            itemType = itemType,
+                            rarity = rarity,
+                            vendorPrice = vendorPrice or 0,
+                            maxStack = maxStack or 1,
+                            soulbound = false,
+                            tooltipLines = lines,
                         }
                         grouped[itemId] = rec
                         order[#order + 1] = rec
                     end
                     rec.count = rec.count + count
-                    if GetContainerItemInfo then
-                        local tex = GetContainerItemInfo(bag, slot)
-                        rec.texture = tex or rec.texture
-                    end
+                    rec.texture = texture or rec.texture
                 end
             end
         end
@@ -72,7 +122,8 @@ local function FindBagSlot(itemId, need)
             local link = GetContainerItemLink and GetContainerItemLink(bag, slot)
             if link and AH.ItemIdFromLink(link) == itemId then
                 local _, count, locked = GetContainerItemInfo(bag, slot)
-                if not locked and (count or 0) >= 1 then
+                local lines = SlotTooltipLines(bag, slot)
+                if not locked and (count or 0) >= 1 and not SlotDamaged(bag, slot) and not AH.TooltipLinesAreBound(lines) then
                     return bag, slot, count or 1
                 end
             end
@@ -172,20 +223,7 @@ local function ScanTip()
 end
 
 local function BagItemSoulbound(bag, slot)
-    local tip = ScanTip()
-    if not tip or not tip.SetBagItem then return false end
-    tip:ClearLines()
-    tip:SetOwner(UIParent or tip, "ANCHOR_NONE")
-    tip:SetBagItem(bag, slot)
-    local bound = ITEM_SOULBOUND or "Soulbound"
-    for i = 1, (tip.NumLines and tip:NumLines() or 0) do
-        local fs = _G["GokoxAHSellScanTipTextLeft" .. i]
-        local text = fs and fs.GetText and fs:GetText()
-        if text == bound or text == "Soulbound" then
-            return true
-        end
-    end
-    return false
+    return AH.TooltipLinesAreBound(SlotTooltipLines(bag, slot))
 end
 
 local function EnrichBagItem(item)
@@ -200,7 +238,11 @@ local function EnrichBagItem(item)
         if class == "Quest" then item.quest = true end
     end
     if item.bag and item.slot then
-        item.soulbound = BagItemSoulbound(item.bag, item.slot)
+        item.tooltipLines = SlotTooltipLines(item.bag, item.slot)
+        item.soulbound = AH.TooltipLinesAreBound(item.tooltipLines)
+        item.damaged = SlotDamaged(item.bag, item.slot)
+        local _, _, locked = GetContainerItemInfo(item.bag, item.slot)
+        item.locked = locked
     end
     return item
 end
@@ -210,7 +252,16 @@ local function CollectEligibleNonCons()
     local items = {}
     for _, item in ipairs(order) do
         EnrichBagItem(item)
-        if AH.IsEligibleNonConsumable(item) then
+        local auctionable = AH.IsAuctionableBagItem({
+            link = item.link,
+            locked = item.locked,
+            count = item.count,
+            damaged = item.damaged,
+            tooltipLines = item.tooltipLines,
+            itemType = item.itemType,
+            rarity = item.rarity,
+        })
+        if auctionable and AH.IsEligibleNonConsumable(item) then
             items[#items + 1] = item
         end
     end
@@ -270,21 +321,25 @@ local function FillPostFields()
     if not selected then return end
     local opt = Options()
     local rec = AH.GetItemRecord(selected.itemId)
-    local lowest = LowestUnit(liveAuctions) or (rec and rec.currentMin)
-    local unit = lowest
-    if unit and unit > 0 then
-        unit = AH.UndercutPrice(unit, opt.undercutMode, opt.undercutCopper, opt.undercutPct)
-    else
-        unit = (rec and rec.currentMin) or 0
-    end
-    local maxStack = MaxStack(selected.itemId, selected.link)
-    local stack = math.min(selected.count or 1, maxStack)
+    local player = AH.PlayerName and AH.PlayerName() or nil
+    local lowest = AH.LowestUnitPrice(liveAuctions, true, player) or LowestUnit(liveAuctions)
+    local quote = AH.ComputeSellQuote(lowest, rec and rec.currentMin, selected.vendorPrice or (rec and rec.vendorPrice), opt)
+    local unit = quote.unit or 0
+    local maxStack = selected.maxStack or MaxStack(selected.itemId, selected.link)
+    local stack = tonumber(s.stackBox:GetText()) or math.min(selected.count or 1, maxStack)
     if stack < 1 then stack = 1 end
-    local stacks = math.max(1, math.floor((selected.count or 1) / stack))
-    s.stackBox:SetText(tostring(stack))
-    s.stacksBox:SetText(tostring(stacks))
+    if stack > maxStack then stack = maxStack end
+    local stacks = tonumber(s.stacksBox:GetText()) or math.max(1, math.floor((selected.count or 1) / stack))
+    if not s.keepStacks then
+        stack = math.min(selected.count or 1, maxStack)
+        stacks = math.max(1, math.floor((selected.count or 1) / stack))
+        s.stackBox:SetText(tostring(stack))
+        s.stacksBox:SetText(tostring(stacks))
+    end
+    selected._lastStack = stack
     local buyout = math.floor((unit or 0) * stack + 0.5)
     s.buyoutBox:SetText(tostring(buyout))
+    if s.bidBox then s.bidBox:SetText(tostring(buyout)) end
     AH.SellTab_UpdateMoney()
 end
 
@@ -298,6 +353,7 @@ function AH.SellTab_UpdateMoney()
     local duration = Options().duration or 2
     local deposit = 0
     if CalculateAuctionDeposit then
+        -- 3.3.5a: item must be on the sell slot for a live deposit; estimate otherwise.
         deposit = CalculateAuctionDeposit(duration) or 0
         if stacks > 1 then deposit = deposit * stacks end
     end
@@ -305,6 +361,29 @@ function AH.SellTab_UpdateMoney()
     local net = AH.NetAfterCut(gross) - deposit
     s.depositText:SetText("Deposit  " .. AH.FormatMoney(deposit))
     s.netText:SetText("Net after 5%  " .. AH.FormatMoney(math.max(0, net)))
+end
+
+function AH.SellTab_SelectItem(item, keepStacks)
+    if not item then return end
+    selected = item
+    liveAuctions = {}
+    if AH.ui and AH.ui.sell then
+        AH.ui.sell.keepStacks = keepStacks and true or false
+    end
+    RefreshBagList()
+    AH.SellTab_RefreshCompeting()
+    if selected.name and AH.IsAuctionHouseOpen and AH.IsAuctionHouseOpen() then
+        if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus then
+            AH.ui.sell.scanStatus:SetText("Scanning " .. selected.name .. "...")
+        end
+        AH.StartItemScan(selected.name, function(_, auctions)
+            liveAuctions = auctions or {}
+            AH.SellTab_RefreshCompeting()
+            FillPostFields()
+        end)
+    else
+        FillPostFields()
+    end
 end
 
 local function RefreshBagList()
@@ -338,17 +417,7 @@ local function RefreshBagList()
         end
         row.item = item
         row:SetScript("OnClick", function(self)
-            selected = self.item
-            liveAuctions = {}
-            RefreshBagList()
-            AH.SellTab_RefreshCompeting()
-            if selected and selected.name then
-                AH.StartItemScan(selected.name, function(_, auctions)
-                    liveAuctions = auctions or {}
-                    AH.SellTab_RefreshCompeting()
-                    FillPostFields()
-                end)
-            end
+            AH.SellTab_SelectItem(self.item)
         end)
         row:SetScript("OnEnter", function(self)
             if self.item and self.item.link and GameTooltip then
@@ -370,7 +439,8 @@ function AH.SellTab_RefreshCompeting()
     if not ui or not ui.sell then return end
     local parent = ui.sell.compChild
     local rowH = 20
-    for i, a in ipairs(liveAuctions) do
+    local grouped = AH.GroupCompetition(liveAuctions, AH.PlayerName and AH.PlayerName())
+    for i, a in ipairs(grouped) do
         local row = compRows[i]
         if not row then
             row = AH.MakeRow(parent, rowH, AH.COL.sellComp)
@@ -379,20 +449,24 @@ function AH.SellTab_RefreshCompeting()
         row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
         row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
         row:Show()
-        AH.PaintRow(row, i, false)
+        AH.PaintRow(row, i, a.yours)
         AH.LayoutRow(row, AH.COL.sellComp)
         row.cols[1]:SetText(tostring(a.count or 0))
-        row.cols[2]:SetText(AH.FormatMoney(a.unit or 0))
-        row.cols[3]:SetText(AH.FormatMoney(a.buyout or 0))
-        row.cols[4]:SetText(a.owner or "")
+        row.cols[2]:SetText(tostring(a.available or 0))
+        row.cols[3]:SetText(AH.FormatMoney(a.unit or 0))
+        local seller = a.owner or ""
+        if a.yours then seller = "|cff7ddea8" .. seller .. " (you)|r" end
+        row.cols[4]:SetText(seller)
         row:SetScript("OnClick", nil)
     end
-    for i = #liveAuctions + 1, #compRows do
+    for i = #grouped + 1, #compRows do
         compRows[i]:Hide()
     end
-    parent:SetHeight(math.max(#liveAuctions * rowH, 1))
+    parent:SetHeight(math.max(#grouped * rowH, 1))
+    liveAuctions.grouped = grouped
     if ui.sell.compEmpty then
-        if #liveAuctions == 0 then ui.sell.compEmpty:Show() else ui.sell.compEmpty:Hide() end
+        local grouped = liveAuctions.grouped or {}
+        if #grouped == 0 then ui.sell.compEmpty:Show() else ui.sell.compEmpty:Hide() end
     end
 end
 
@@ -409,11 +483,14 @@ local function PostCurrent()
     local stack = tonumber(ui.stackBox:GetText()) or 1
     local stacks = tonumber(ui.stacksBox:GetText()) or 1
     local buyout = tonumber(ui.buyoutBox:GetText()) or 0
+    local bid = ui.bidBox and tonumber(ui.bidBox:GetText()) or buyout
     local duration = Options().duration or 2
     if buyout <= 0 then
         AH.Print("Set a buyout price first.")
         return false
     end
+    if not bid or bid <= 0 then bid = buyout end
+    if bid > buyout then bid = buyout end
     local bag, slot, have = FindBagSlot(selected.itemId, stack)
     if not bag then
         AH.Print("Could not find " .. (selected.name or "item") .. " in your bags.")
@@ -423,9 +500,20 @@ local function PostCurrent()
     ClearCursor()
     PickupContainerItem(bag, slot)
     ClickAuctionSellItemButton()
-    StartAuction(buyout, buyout, duration, stack, stacks)
+    StartAuction(bid, buyout, duration, stack, stacks)
     ClearCursor()
     AH.Print("Posted " .. (selected.link or selected.name) .. " x" .. tostring(stack * stacks))
+    local waiter = ui.waiter
+    local elapsed = 0
+    waiter:SetScript("OnUpdate", function(self, e)
+        elapsed = elapsed + e
+        if elapsed < 0.45 then return end
+        self:SetScript("OnUpdate", nil)
+        AH.SellTab_Refresh()
+        if selected and selected.name and AH.IsAuctionHouseOpen() then
+            AH.SellTab_SelectItem(selected, true)
+        end
+    end)
     return true
 end
 
@@ -480,7 +568,7 @@ function AH.SellTab_Create(parent)
     right:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(right, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
 
-    local compHead = AH.MakeHeader(right, { "Qty", "Unit", "Buyout", "Seller" }, AH.COL.sellComp.header)
+    local compHead = AH.MakeHeader(right, { "Stack", "Avail", "Unit", "Seller" }, AH.COL.sellComp.header)
     compHead:SetPoint("TOPLEFT", 0, 0)
     compHead:SetPoint("TOPRIGHT", 0, 0)
 
@@ -509,7 +597,8 @@ function AH.SellTab_Create(parent)
     Label("Stack", 0, 0)
     Label("Stacks", 70, 0)
     Label("Buyout (copper)", 140, 0)
-    Label("Duration", 280, 0)
+    Label("Bid (copper)", 270, 0)
+    Label("Duration", 400, 0)
 
     local stackBox = AH.MakeEdit(controls, 56)
     stackBox:SetPoint("TOPLEFT", 0, -16)
@@ -517,9 +606,11 @@ function AH.SellTab_Create(parent)
     stacksBox:SetPoint("TOPLEFT", 70, -16)
     local buyoutBox = AH.MakeEdit(controls, 120)
     buyoutBox:SetPoint("TOPLEFT", 140, -16)
+    local bidBox = AH.MakeEdit(controls, 120)
+    bidBox:SetPoint("TOPLEFT", 270, -16)
 
     local durBtn = AH.MakeButton(controls, "24h", 56)
-    durBtn:SetPoint("TOPLEFT", 280, -16)
+    durBtn:SetPoint("TOPLEFT", 400, -16)
     durBtn:SetScript("OnClick", function(self)
         local opt = Options()
         local d = opt.duration or 2
@@ -532,7 +623,7 @@ function AH.SellTab_Create(parent)
     end)
 
     local underBtn = AH.MakeButton(controls, "Undercut 1c", 110)
-    underBtn:SetPoint("TOPLEFT", 344, -16)
+    underBtn:SetPoint("TOPLEFT", 464, -16)
     underBtn:SetScript("OnClick", function()
         local opt = Options()
         if opt.undercutMode == "copper" then
@@ -580,9 +671,37 @@ function AH.SellTab_Create(parent)
     nonConsStatus:SetJustifyH("LEFT")
     nonConsStatus:SetText("")
 
-    stackBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
+    local filling = false
+    local function RecalcStackPrice()
+        if filling then return end
+        if not selected or not AH.ui or not AH.ui.sell then
+            AH.SellTab_UpdateMoney()
+            return
+        end
+        AH.ui.sell.keepStacks = true
+        local stack = tonumber(stackBox:GetText()) or 1
+        local unitBuyout = tonumber(buyoutBox:GetText()) or 0
+        -- If the user is editing stack size, keep unit price and rewrite totals.
+        local prevStack = selected._lastStack or stack
+        if prevStack > 0 and unitBuyout > 0 then
+            local unit = math.floor(unitBuyout / prevStack + 0.5)
+            buyoutBox:SetText(tostring(unit * stack))
+            if bidBox then bidBox:SetText(tostring(unit * stack)) end
+        end
+        selected._lastStack = stack
+        AH.SellTab_UpdateMoney()
+    end
+    stackBox:SetScript("OnTextChanged", RecalcStackPrice)
     stacksBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
-    buyoutBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
+    buyoutBox:SetScript("OnTextChanged", function()
+        if selected then selected._lastStack = tonumber(stackBox:GetText()) or 1 end
+        AH.SellTab_UpdateMoney()
+    end)
+    bidBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
+
+    local scanStatus = right:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    scanStatus:SetPoint("TOPLEFT", 8, -22)
+    scanStatus:SetText("")
 
     local waiter = CreateFrame("Frame", nil, pane)
 
@@ -595,6 +714,8 @@ function AH.SellTab_Create(parent)
         stackBox = stackBox,
         stacksBox = stacksBox,
         buyoutBox = buyoutBox,
+        bidBox = bidBox,
+        scanStatus = scanStatus,
         depositText = depositText,
         netText = netText,
         durBtn = durBtn,
@@ -606,7 +727,51 @@ function AH.SellTab_Create(parent)
         right = right,
     }
     AH.SellTab_RefreshLabels()
+    AH.SellTab_HookBags()
     return pane
+end
+
+function AH.SellTab_HookBags()
+    if AH._sellBagsHooked then return end
+    AH._sellBagsHooked = true
+    if hooksecurefunc and ContainerFrameItemButton_OnModifiedClick then
+        hooksecurefunc("ContainerFrameItemButton_OnModifiedClick", function(self, button)
+            if not AH.IsAuctionHouseOpen or not AH.IsAuctionHouseOpen() then return end
+            if not (IsAltKeyDown and IsAltKeyDown()) and not (IsShiftKeyDown and IsShiftKeyDown()) then return end
+            local bag = self and self.GetParent and self:GetParent() and self:GetParent():GetID()
+            local slot = self and self.GetID and self:GetID()
+            if not bag or not slot then return end
+            local link = GetContainerItemLink and GetContainerItemLink(bag, slot)
+            if not link then return end
+            local itemId = AH.ItemIdFromLink(link)
+            local _, order = BagSnapshot()
+            for _, item in ipairs(order) do
+                if item.itemId == itemId then
+                    if AH.ShowTab then AH.ShowTab("sell") end
+                    AH.SellTab_SelectItem(item)
+                    return
+                end
+            end
+        end)
+    end
+    if AuctionFrame then
+        local hook = CreateFrame("Frame")
+        hook:RegisterEvent("NEW_AUCTION_UPDATE")
+        hook:SetScript("OnEvent", function()
+            if not GetAuctionSellItemInfo then return end
+            local name, _, count = GetAuctionSellItemInfo()
+            if not name then return end
+            local _, order = BagSnapshot()
+            for _, item in ipairs(order) do
+                if item.name == name then
+                    selected = item
+                    if count and count > 0 then item.count = math.max(item.count or 0, count) end
+                    AH.SellTab_SelectItem(item)
+                    return
+                end
+            end
+        end)
+    end
 end
 
 function AH.SellTab_RefreshLabels()

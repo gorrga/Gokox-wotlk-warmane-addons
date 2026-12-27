@@ -10,7 +10,7 @@ local AH = GokoxAH
 
 local ADDON_NAME = "GokoxAH"
 local CORE = "GokoxAH_Core"
-local VERSION = "1.3"
+local VERSION = "2.0"
 local HISTORY_LEN = 14
 
 AH.VERSION = VERSION

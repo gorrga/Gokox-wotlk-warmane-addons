@@ -5,7 +5,7 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local VERSION = AH.VERSION or "1.3"
+local VERSION = AH.VERSION or "2.0"
 local DEFAULT_W, DEFAULT_H = 980, 620
 local MIN_W, MIN_H = 820, 480
 local MAX_W, MAX_H = 1280, 860
@@ -226,7 +226,7 @@ function AH.ShowTab(key)
     end
 end
 
-function AH.OnScanProgress(pct, text)
+function AH.OnScanProgress(pct, text, state)
     if not mainFrame then return end
     pct = tonumber(pct) or 0
     if pct < 0 then pct = 0 end
@@ -239,6 +239,12 @@ function AH.OnScanProgress(pct, text)
     if mainFrame.status then
         mainFrame.status:SetText(text or "")
     end
+    if mainFrame.stopBtn then
+        if state and state.running then mainFrame.stopBtn:Show() else mainFrame.stopBtn:Hide() end
+    end
+    if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus and state and state.running then
+        AH.ui.sell.scanStatus:SetText(text or "")
+    end
 end
 
 function AH.OnScanComplete(ok, err)
@@ -248,6 +254,10 @@ function AH.OnScanComplete(ok, err)
         else
             mainFrame.status:SetText("Scan stopped (" .. tostring(err or "error") .. ")")
         end
+    end
+    if mainFrame and mainFrame.stopBtn then mainFrame.stopBtn:Hide() end
+    if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus then
+        AH.ui.sell.scanStatus:SetText("")
     end
     if currentTab == "sell" and AH.SellTab_Refresh then AH.SellTab_Refresh() end
     if currentTab == "buy" and AH.BuyTab_Refresh then AH.BuyTab_Refresh() end
@@ -289,7 +299,7 @@ local function CreateMainFrame()
 
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("LEFT", 10, 0)
-    title:SetText("Gokox AH v1.3")
+    title:SetText("Gokox AH v2.0")
     title:SetTextColor(0.78, 0.86, 1.0)
 
     local ver = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -305,6 +315,13 @@ local function CreateMainFrame()
     scanBtn:SetScript("OnClick", function()
         AH.StartFullScan()
     end)
+    local stopBtn = AH.MakeButton(header, "Stop", 52)
+    stopBtn:SetPoint("RIGHT", scanBtn, "LEFT", -6, 0)
+    stopBtn:SetScript("OnClick", function()
+        if AH.StopScan then AH.StopScan() end
+    end)
+    stopBtn:Hide()
+    mainFrame.stopBtn = stopBtn
 
     local progress = CreateFrame("Frame", nil, mainFrame)
     progress:SetPoint("TOPLEFT", 10, -36)

@@ -142,13 +142,14 @@ ICC and Ruby Sanctum boss overviews for **10N**, **10H**, **25N**, and **25H**. 
 
 See `GokoxBossGuide/README.txt` for install notes and chat shortcuts.
 
-### GokoxAH (v2.1.1)
+### GokoxAH (v2.2.0)
 
 Auction House helper for Warmane. `GokoxAH` is a tiny always-loaded stub (tooltips, AH button, slash). `GokoxAH_Core` is Load on Demand and loads when you open the Auction House, open a profession window, or type `/gah`. The window opens automatically with the Auction House unless you turn that off. Keep both folders enabled.
 
 **Features**
-- Full AH scan (`getAll`) with a paged fallback, live progress, ETA, and Stop
-- Sell tab live-scans the clicked bag item and fills the undercut buyout automatically
+- Full AH scan (`getAll`) with a Warmane-safe paged fallback, chunked bulk harvest, live progress, ETA, and Stop
+- Sell tab live-scans every page of the clicked bag item and fills the undercut buyout automatically
+- Unpriced items are never posted from a vendor-price guess; enter Gold / Silver / Copper by hand if no AH price exists
 - Soulbound, quest, conjured, account-bound, damaged, and locked bag items are never listed as sellable
 - Per-realm, per-faction price history: min buyout, % change since last scan, rolling average
 - Item tooltips show min buyout, last-scan change, market average, scan age, and vendor price

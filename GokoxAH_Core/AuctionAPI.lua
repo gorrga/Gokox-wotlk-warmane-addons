@@ -125,14 +125,21 @@ function AH.ScanStatusText(state)
     end
     local label = state.label or "Scanning"
     local progress = ""
-    if state.kind == "page" or state.kind == "full" then
+    if state.kind == "full" and state.bulk then
+        progress = string.format("Processing %s / %s auctions", tostring(state.collected or 0), tostring(state.bulkTotal or state.total or 0))
+    elseif state.kind == "page" or state.kind == "full" then
         if state.pages and state.pages > 0 then
             progress = string.format("Page %d / %d", state.page or 0, state.pages)
         elseif state.kind == "full" then
             progress = "Full scan"
         end
     elseif state.kind == "queue" or state.kind == "item" then
-        if state.total and state.total > 0 then
+        if state.pages and state.pages > 1 then
+            progress = string.format("Page %d / %d", state.page or 0, state.pages)
+            if state.kind == "queue" and state.total and state.total > 0 then
+                progress = string.format("Item %d / %d  %s", state.index or 0, state.total, progress)
+            end
+        elseif state.kind == "queue" and state.total and state.total > 0 then
             progress = string.format("Item %d / %d", state.index or 0, state.total)
         end
     end
@@ -216,11 +223,12 @@ function AH.ComputeSellQuote(liveLowest, savedMin, vendorPrice, options)
     local source = "live"
     if market <= 0 then
         market = tonumber(savedMin) or 0
-        source = "saved"
+        source = market > 0 and "saved" or "none"
     end
-    if market <= 0 and vendorPrice and vendorPrice > 0 then
-        market = math.floor(vendorPrice * (options.vendorMultiplier or 4) + 0.5)
-        source = "vendor"
+    if market <= 0 then
+        -- Never invent a 4x vendor price when the AH has no live or saved quote.
+        market = 0
+        source = "none"
     end
     local unit = 0
     if market > 0 then
@@ -232,5 +240,5 @@ function AH.ComputeSellQuote(liveLowest, savedMin, vendorPrice, options)
             unit = market
         end
     end
-    return { unit = unit, market = market, source = source }
+    return { unit = unit, market = market, source = source, noPrice = source == "none" }
 end

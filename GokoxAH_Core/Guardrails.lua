@@ -113,11 +113,13 @@ function AH.ApplySellGuardrails(auctions, avgPrice, vendorPrice, savedMin, optio
         if savedMin and savedMin > 0 then
             market = savedMin
             source = "saved"
-        elseif vendorPrice and vendorPrice > 0 then
-            market = math.floor(vendorPrice * (options.vendorMultiplier or 4) + 0.5)
-            source = "vendor"
+        else
+            -- Never invent a 4x vendor price. Unpriced items must be typed by hand.
+            market = 0
+            source = "none"
         end
     end
+    local noPrice = source == "none" or market <= 0
     local unit = 0
     if market > 0 then
         if AH.SafeSellUnit then
@@ -127,10 +129,10 @@ function AH.ApplySellGuardrails(auctions, avgPrice, vendorPrice, savedMin, optio
         else
             unit = market
         end
-    end
-    if options.vendorFloor and vendorPrice and vendorPrice > 0 then
-        local floor = AH.VendorFloorPrice(vendorPrice)
-        if unit < floor then unit = floor end
+        if options.vendorFloor and vendorPrice and vendorPrice > 0 then
+            local floor = AH.VendorFloorPrice(vendorPrice)
+            if unit < floor then unit = floor end
+        end
     end
     local betterVendored = AH.IsBetterVendored(liveLowest or market, vendorPrice, options)
     local crash = AH.IsCrashPrice(unit > 0 and unit or market, avgPrice, options)
@@ -138,6 +140,7 @@ function AH.ApplySellGuardrails(auctions, avgPrice, vendorPrice, savedMin, optio
         unit = unit,
         market = market,
         source = source,
+        noPrice = noPrice,
         liveLowest = liveLowest,
         baitSkipped = baitSkipped,
         betterVendored = betterVendored,

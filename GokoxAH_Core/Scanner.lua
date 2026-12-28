@@ -1,5 +1,8 @@
 --[[
   Gokox AH scanner v2  –  3.3.5a QueryAuctionItems, throttle queue, ETA, retries.
+  Item/queue scans walk every page. Full scans survive Warmane getAll quirks:
+  a fake 50-row "getAll" continues as a paged scan, and a real bulk dump is
+  harvested in small OnUpdate chunks so the client does not freeze.
 ]]
 
 GokoxAH = GokoxAH or {}
@@ -10,6 +13,7 @@ local QUERY_TIMEOUT = 10
 local GETALL_TIMEOUT = 20
 local RETRY_LIMIT = 8
 local RETRY_WAIT = 0.25
+local BULK_CHUNK = 300
 
 local scanner = {
     mode = nil,
@@ -35,6 +39,10 @@ local scanner = {
     retries = 0,
     pendingRows = nil,
     label = "",
+    needItemPage = false,
+    bulkHarvesting = false,
+    bulkIndex = 0,
+    bulkTotal = 0,
 }
 
 AH.Scanner = scanner
@@ -83,6 +91,17 @@ local function RecordQueryTime()
     while #scanner.queryTimes > 8 do table.remove(scanner.queryTimes, 1) end
 end
 
+local function CommaNumber(n)
+    local s = tostring(math.floor(tonumber(n) or 0))
+    local out = s
+    while true do
+        local nextOut, k = out:gsub("^(-?%d+)(%d%d%d)", "%1,%2")
+        out = nextOut
+        if k == 0 then break end
+    end
+    return out
+end
+
 local function ProgressState()
     local kind = scanner.mode or "idle"
     local done, total = 0, 0
@@ -90,14 +109,29 @@ local function ProgressState()
         done = scanner.page or 0
         total = scanner.pages or 0
     elseif kind == "full" then
-        done = 0
-        total = 1
+        if scanner.bulkHarvesting and (scanner.bulkTotal or 0) > 0 then
+            done = math.min(scanner.collected or 0, scanner.bulkTotal)
+            total = scanner.bulkTotal
+        else
+            done = 0
+            total = 1
+        end
     elseif kind == "queue" then
-        done = math.max(0, (scanner.queueIndex or 1) - 1)
-        total = #(scanner.queue or {})
+        if (scanner.pages or 0) > 1 then
+            done = scanner.page or 0
+            total = scanner.pages or 0
+        else
+            done = math.max(0, (scanner.queueIndex or 1) - 1)
+            total = #(scanner.queue or {})
+        end
     elseif kind == "item" then
-        done = 0
-        total = 1
+        if (scanner.pages or 0) > 1 then
+            done = scanner.page or 0
+            total = scanner.pages or 0
+        else
+            done = 0
+            total = 1
+        end
     end
     local eta = AH.ScanETA(done, math.max(total, 1), AvgQueryTime())
     local pct = 0
@@ -110,9 +144,12 @@ local function ProgressState()
         page = (scanner.page or 0) + 1,
         pages = scanner.pages or 0,
         index = scanner.queueIndex or 0,
-        total = total,
+        total = (kind == "queue") and #(scanner.queue or {}) or total,
         eta = eta,
         pct = pct,
+        bulk = scanner.bulkHarvesting and true or false,
+        collected = scanner.collected or 0,
+        bulkTotal = scanner.bulkTotal or 0,
     }
 end
 
@@ -124,13 +161,20 @@ local function EmitProgress()
     end
 end
 
-local function ReadPageRows()
-    local rows = {}
-    if not GetNumAuctionItems then return rows, 0, 0 end
+local function GetListCounts()
+    if not GetNumAuctionItems then return 0, 0 end
     local batch, total = GetNumAuctionItems("list")
     batch = batch or 0
     total = total or batch
-    for i = 1, batch do
+    return batch, total
+end
+
+local function ReadRowsRange(fromIndex, toIndex)
+    local rows = {}
+    fromIndex = tonumber(fromIndex) or 1
+    toIndex = tonumber(toIndex) or 0
+    if toIndex < fromIndex then return rows end
+    for i = fromIndex, toIndex do
         local info = AH.ReadAuctionItemInfo and AH.ReadAuctionItemInfo("list", i) or {}
         local link = GetAuctionItemLink and GetAuctionItemLink("list", i)
         rows[#rows + 1] = {
@@ -147,7 +191,22 @@ local function ReadPageRows()
             itemId = ItemIdFromLink(link) or info.itemId,
         }
     end
-    return rows, batch, total
+    return rows
+end
+
+local function ReadPageRows()
+    local batch, total = GetListCounts()
+    return ReadRowsRange(1, batch), batch, total
+end
+
+local function SortAuctions(auctions)
+    table.sort(auctions or {}, function(a, b)
+        local ua, ub = a.unit or 0, b.unit or 0
+        if ua == 0 then return false end
+        if ub == 0 then return true end
+        if ua == ub then return (a.buyout or 0) < (b.buyout or 0) end
+        return ua < ub
+    end)
 end
 
 local function HarvestRows(rows, intoMap, intoAuctions)
@@ -204,13 +263,7 @@ local function HarvestRows(rows, intoMap, intoAuctions)
         end
     end
     if intoAuctions then
-        table.sort(intoAuctions, function(a, b)
-            local ua, ub = a.unit or 0, b.unit or 0
-            if ua == 0 then return false end
-            if ub == 0 then return true end
-            if ua == ub then return (a.buyout or 0) < (b.buyout or 0) end
-            return ua < ub
-        end)
+        SortAuctions(intoAuctions)
     end
     return n
 end
@@ -221,6 +274,10 @@ local function Finish(ok, err)
     scanner.waiting = false
     scanner.mode = nil
     scanner.pendingRows = nil
+    scanner.needItemPage = false
+    scanner.bulkHarvesting = false
+    scanner.bulkIndex = 0
+    scanner.bulkTotal = 0
     frame:SetScript("OnUpdate", nil)
     if ok and scanner.map and next(scanner.map) and AH.CommitScanMap then
         local t = AH.Now and AH.Now() or 0
@@ -263,9 +320,18 @@ local function StartPaged()
     scanner.page = 0
     scanner.pages = 0
     scanner.getAllTried = true
+    scanner.bulkHarvesting = false
     scanner.label = "Full scan"
     EmitProgress()
     SendQuery("", 0, false, false)
+end
+
+local function ResetItemPages()
+    scanner.page = 0
+    scanner.pages = 0
+    scanner.total = 0
+    scanner.auctions = {}
+    scanner.needItemPage = false
 end
 
 local function NextQueueItem()
@@ -276,10 +342,78 @@ local function NextQueueItem()
         return
     end
     scanner.currentName = name
-    scanner.auctions = {}
+    ResetItemPages()
     scanner.label = "Scanning " .. name
     EmitProgress()
     SendQuery(name, 0, false, true)
+end
+
+local function FinishItemPages()
+    SortAuctions(scanner.auctions)
+    if scanner.onItem then scanner.onItem(scanner.currentName, scanner.auctions) end
+    if AH.OnItemScanComplete then AH.OnItemScanComplete(scanner.currentName, scanner.auctions) end
+    if scanner.mode == "item" then
+        Finish(true)
+    else
+        scanner.needNext = true
+    end
+end
+
+local function ContinuePagedFromFakeGetAll(rows, batch, total)
+    HarvestRows(rows, scanner.map, nil)
+    scanner.total = total or 0
+    scanner.pages = 1
+    if scanner.total > 0 then scanner.pages = math.max(1, math.ceil(scanner.total / PAGE_SIZE)) end
+    scanner.collected = batch or 0
+    scanner.mode = "page"
+    scanner.page = 1
+    scanner.needSend = true
+    scanner.label = "Full scan"
+    EmitProgress()
+end
+
+local function StartBulkHarvest(batch, total)
+    scanner.waiting = false
+    scanner.bulkHarvesting = true
+    scanner.bulkIndex = 1
+    scanner.bulkTotal = batch or 0
+    scanner.total = total or batch or 0
+    scanner.collected = 0
+    scanner.pages = 1
+    scanner.label = "Processing 0 / " .. CommaNumber(scanner.bulkTotal) .. " auctions"
+    EmitProgress()
+end
+
+local function PumpBulkHarvest()
+    local fromIndex = scanner.bulkIndex or 1
+    local bulkTotal = scanner.bulkTotal or 0
+    if fromIndex > bulkTotal then
+        scanner.bulkHarvesting = false
+        scanner.label = "Full scan complete (" .. tostring(scanner.collected or bulkTotal) .. " auctions)"
+        EmitProgress()
+        Finish(true)
+        return
+    end
+    local toIndex = math.min(fromIndex + BULK_CHUNK - 1, bulkTotal)
+    local rows = ReadRowsRange(fromIndex, toIndex)
+    -- Skip incomplete bulk rows instead of retrying tens of thousands of listings.
+    local kept = {}
+    for _, row in ipairs(rows) do
+        if row.name and row.name ~= "" and (tonumber(row.buyout) or 0) > 0 then
+            kept[#kept + 1] = row
+        end
+    end
+    HarvestRows(kept, scanner.map, nil)
+    scanner.bulkIndex = toIndex + 1
+    scanner.collected = toIndex
+    scanner.label = "Processing " .. CommaNumber(toIndex) .. " / " .. CommaNumber(bulkTotal) .. " auctions"
+    EmitProgress()
+    if scanner.bulkIndex > bulkTotal then
+        scanner.bulkHarvesting = false
+        scanner.label = "Full scan complete (" .. tostring(bulkTotal) .. " auctions)"
+        EmitProgress()
+        Finish(true)
+    end
 end
 
 local function AcceptPage(rows, batch, total)
@@ -287,12 +421,22 @@ local function AcceptPage(rows, batch, total)
     scanner.waiting = false
 
     if scanner.mode == "full" then
-        HarvestRows(rows, scanner.map, nil)
-        scanner.collected = total or batch or 0
-        if (not total or total == 0) and (not batch or batch == 0) then
+        batch = batch or 0
+        total = total or 0
+        if batch == 0 and total == 0 then
             StartPaged()
             return
         end
+        if batch <= PAGE_SIZE and total > batch then
+            ContinuePagedFromFakeGetAll(rows, batch, total)
+            return
+        end
+        if batch > PAGE_SIZE then
+            StartBulkHarvest(batch, total)
+            return
+        end
+        HarvestRows(rows, scanner.map, nil)
+        scanner.collected = total or batch or 0
         scanner.label = "Full scan complete (" .. tostring(scanner.collected) .. " auctions)"
         EmitProgress()
         Finish(true)
@@ -317,20 +461,48 @@ local function AcceptPage(rows, batch, total)
     end
 
     if scanner.mode == "item" or scanner.mode == "queue" then
-        scanner.auctions = {}
+        scanner.auctions = scanner.auctions or {}
         HarvestRows(rows, scanner.map, scanner.auctions)
-        if scanner.onItem then scanner.onItem(scanner.currentName, scanner.auctions) end
-        if AH.OnItemScanComplete then AH.OnItemScanComplete(scanner.currentName, scanner.auctions) end
-        if scanner.mode == "item" then
-            Finish(true)
-        else
-            scanner.needNext = true
+        scanner.total = total or 0
+        scanner.pages = math.max(1, math.ceil((total or 0) / PAGE_SIZE))
+        scanner.collected = #scanner.auctions
+        scanner.label = "Scanning " .. (scanner.currentName or "")
+        EmitProgress()
+        if (total or 0) > 0 and (scanner.page + 1) * PAGE_SIZE < total and (batch or 0) > 0 then
+            scanner.page = scanner.page + 1
+            scanner.needItemPage = true
+            return
         end
+        FinishItemPages()
     end
+end
+
+local function HandleFullListUpdate()
+    local batch, total = GetListCounts()
+    if batch == 0 and total == 0 then
+        scanner.waiting = false
+        StartPaged()
+        return
+    end
+    if batch > PAGE_SIZE then
+        -- Real getAll dump: do not read every row in this event, and do not retry the bulk list.
+        StartBulkHarvest(batch, total)
+        return
+    end
+    local rows = ReadRowsRange(1, batch)
+    if AH.PageNeedsRetry(rows, false) and scanner.retries < RETRY_LIMIT then
+        scanner.pendingRows = { rows = rows, batch = batch, total = total, at = NowClock(), full = true }
+        return
+    end
+    AcceptPage(rows, batch, total)
 end
 
 local function OnListUpdate()
     if not scanner.running or not scanner.waiting then return end
+    if scanner.mode == "full" then
+        HandleFullListUpdate()
+        return
+    end
     local rows, batch, total = ReadPageRows()
     local needOwner = scanner.mode == "item" or scanner.mode == "queue"
     if AH.PageNeedsRetry(rows, needOwner) and scanner.retries < RETRY_LIMIT then
@@ -343,9 +515,31 @@ end
 local function Pump()
     if not scanner.running then return end
 
+    if scanner.bulkHarvesting then
+        PumpBulkHarvest()
+        return
+    end
+
     if scanner.pendingRows then
         if NowClock() - scanner.pendingRows.at >= RETRY_WAIT then
             scanner.retries = scanner.retries + 1
+            if scanner.mode == "full" then
+                local batch, total = GetListCounts()
+                if batch > PAGE_SIZE then
+                    scanner.pendingRows = nil
+                    StartBulkHarvest(batch, total)
+                    return
+                end
+                local rows = ReadRowsRange(1, batch)
+                if AH.PageNeedsRetry(rows, false) and scanner.retries < RETRY_LIMIT then
+                    scanner.pendingRows = { rows = rows, batch = batch, total = total, at = NowClock(), full = true }
+                    EmitProgress()
+                    return
+                end
+                scanner.pendingRows = nil
+                AcceptPage(rows, batch, total)
+                return
+            end
             local rows, batch, total = ReadPageRows()
             local needOwner = scanner.mode == "item" or scanner.mode == "queue"
             if AH.PageNeedsRetry(rows, needOwner) and scanner.retries < RETRY_LIMIT then
@@ -387,6 +581,7 @@ local function Pump()
             end
             SendQuery("", 0, true, false)
         else
+            -- Warmane often reports canQueryAll=false; start a paged full scan immediately.
             StartPaged()
         end
         return
@@ -402,6 +597,11 @@ local function Pump()
     if scanner.needSend then
         scanner.needSend = false
         SendQuery("", scanner.page, false, false)
+        return
+    end
+    if scanner.needItemPage then
+        scanner.needItemPage = false
+        SendQuery(scanner.currentName, scanner.page, false, true)
         return
     end
     if scanner.needNext then
@@ -438,6 +638,7 @@ local function Begin(mode, onDone)
     scanner.onDone = onDone
     scanner.needSend = false
     scanner.needNext = false
+    scanner.needItemPage = false
     scanner.getAllTried = false
     scanner.queryTimes = {}
     scanner.startedAt = NowClock()
@@ -445,6 +646,13 @@ local function Begin(mode, onDone)
     scanner.pendingRows = nil
     scanner.kickFull = nil
     scanner.kickItem = nil
+    scanner.page = 0
+    scanner.pages = 0
+    scanner.total = 0
+    scanner.collected = 0
+    scanner.bulkHarvesting = false
+    scanner.bulkIndex = 0
+    scanner.bulkTotal = 0
     frame:SetScript("OnUpdate", function() Pump() end)
     return true
 end
@@ -463,6 +671,7 @@ function AH.StartItemScan(itemName, onItem, onDone)
     if not Begin("item", onDone) then return false end
     scanner.currentName = itemName
     scanner.onItem = onItem
+    ResetItemPages()
     scanner.label = "Scanning " .. itemName
     scanner.kickItem = itemName
     EmitProgress()
@@ -497,3 +706,7 @@ end
 function AH.LastItemAuctions()
     return scanner.auctions or {}
 end
+
+-- Exposed for tests / progress UI.
+AH.SCAN_PAGE_SIZE = PAGE_SIZE
+AH.SCAN_BULK_CHUNK = BULK_CHUNK

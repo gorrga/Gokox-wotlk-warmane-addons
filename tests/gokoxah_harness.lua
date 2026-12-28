@@ -454,6 +454,10 @@ ok(status:find("Page 3 / 12", 1, true) ~= nil, "status shows Page X / Y")
 ok(status:find("18s", 1, true) ~= nil, "status shows ETA")
 local itemStatus = AH.ScanStatusText({ running = true, kind = "item", label = "Scanning Dreamfoil", eta = 2 })
 ok(itemStatus:find("Scanning Dreamfoil", 1, true) ~= nil, "item scan status names the item")
+local itemPages = AH.ScanStatusText({ running = true, kind = "item", label = "Scanning Potion of Speed", page = 2, pages = 5, eta = 2 })
+ok(itemPages:find("Page 2 / 5", 1, true) ~= nil, "item scan status shows page progress")
+local queuePages = AH.ScanStatusText({ running = true, kind = "queue", label = "Scanning Potion of Speed", index = 1, total = 3, page = 2, pages = 4, eta = 3 })
+ok(queuePages:find("Page 2 / 4", 1, true) ~= nil, "queue scan status shows page progress")
 
 local grouped = AH.GroupCompetition({
     { name = "Dreamfoil", count = 20, unit = 1000, buyout = 20000, owner = "Ann" },
@@ -469,7 +473,8 @@ ok(quote.unit == 9999 and quote.source == "live", "live lowest undercuts by 1c")
 local fallback = AH.ComputeSellQuote(0, 8000, 50, { undercutMode = "copper", undercutCopper = 1 })
 ok(fallback.source == "saved" and fallback.unit == 7999, "zero auctions fall back to saved market")
 local vendorQuote = AH.ComputeSellQuote(0, 0, 100, { undercutMode = "copper", undercutCopper = 1, vendorMultiplier = 4 })
-ok(vendorQuote.source == "vendor" and vendorQuote.market == 400, "no market uses vendor multiplier")
+ok(vendorQuote.source == "none" and vendorQuote.unit == 0 and vendorQuote.market == 0, "no market never invents a 4x vendor price")
+ok(vendorQuote.noPrice == true, "no-market quote is marked noPrice")
 
 ok(AH.PageNeedsRetry({ { name = nil } }, false) == true, "nil item name needs retry")
 ok(AH.PageNeedsRetry({ { name = "Dreamfoil", owner = nil } }, true) == true, "nil owner needs retry on item scans")
@@ -509,6 +514,33 @@ ok(AH.GetAllCooldownLeft(1000, 2000, true, 900) == 0, "CanSendAuctionQuery canQu
 
 ok(AH.IsStaleScan(1000, 1000 + 24 * 60 * 60 + 1) == true, "scan older than 24h is stale")
 ok(AH.IsStaleScan(1000, 1000 + 60) == false, "recent scan is not stale")
+
+---------------------------------------------------------------------------
+-- v2.2.0: never post from 4x vendor, skip unpriced items, G/S/C money
+---------------------------------------------------------------------------
+local potionGuard = AH.ApplySellGuardrails({}, nil, 2500, nil, { undercutMode = "copper", undercutCopper = 1, vendorFloor = true })
+ok(potionGuard.unit == 0 and potionGuard.market == 0 and potionGuard.source == "none", "ApplySellGuardrails returns none when Potion of Speed has no AH price")
+ok(potionGuard.noPrice == true, "ApplySellGuardrails marks missing AH price as noPrice")
+ok(potionGuard.unit ~= 10000, "ApplySellGuardrails never falls back to 4x vendor (1g)")
+
+local potionQuote = AH.ComputeSellQuote(0, 0, 2500, { undercutMode = "copper", undercutCopper = 1, vendorMultiplier = 4 })
+ok(potionQuote.unit == 0 and potionQuote.source == "none" and potionQuote.market == 0, "ComputeSellQuote returns none instead of 4x vendor")
+
+local unpricedQueueOpt = { undercutMode = "copper", undercutCopper = 1, vendorFloor = true, _skippedUnpriced = 0 }
+local unpricedQueue = AH.BuildNonConsumablePostQueue({
+    { itemId = 13463, name = "Dreamfoil", itemType = "Trade Goods", rarity = 1, count = 20, maxStack = 20, vendorPrice = 50 },
+    { itemId = 43102, name = "Frozen Orb", itemType = "Trade Goods", rarity = 3, count = 2, maxStack = 20, vendorPrice = 0 },
+}, { [13463] = 12000 }, unpricedQueueOpt)
+ok(#unpricedQueue == 1 and unpricedQueue[1].name == "Dreamfoil", "BuildNonConsumablePostQueue skips unpriced items")
+ok(unpricedQueueOpt._skippedUnpriced == 1, "BuildNonConsumablePostQueue reports skipped unpriced items")
+ok(unpricedQueue[1].unitPrice ~= 200, "unpriced Frozen Orb is not posted at a vendor guess")
+
+local g, s, c = AH.CopperToGSC(479999)
+ok(g == 47 and s == 99 and c == 99, "CopperToGSC splits 479999 into 47g 99s 99c")
+ok(AH.GSCToCopper(47, 99, 99) == 479999, "GSCToCopper joins 47g 99s 99c into 479999")
+ok(AH.GSCToCopper(AH.CopperToGSC(9599980)) == 9599980, "G/S/C helpers round-trip a stack buyout")
+local zg, zs, zc = AH.CopperToGSC(0)
+ok(zg == 0 and zs == 0 and zc == 0, "zero copper stays 0g 0s 0c")
 
 local freshEntries = {
     { name = "Dreamfoil", lastScanTime = 10000 },
@@ -565,6 +597,233 @@ local selectOk, selectErr = pcall(AH.SellTab_SelectItem, {
     vendorPrice = 50,
 })
 ok(selectOk, "SellTab_SelectItem runs without nil RefreshBagList (" .. tostring(selectErr) .. ")")
+
+---------------------------------------------------------------------------
+-- Scanner pagination and Warmane full-scan handling
+---------------------------------------------------------------------------
+local clock = 0
+function GetTime() return clock end
+function AH.Print() end
+function AH.Trim(s)
+    s = tostring(s or "")
+    return (s:gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local frames = {}
+function CreateFrame()
+    local f = { scripts = {}, events = {} }
+    function f:RegisterEvent(ev) self.events[ev] = true end
+    function f:SetScript(kind, fn) self.scripts[kind] = fn end
+    function f:GetScript(kind) return self.scripts[kind] end
+    frames[#frames + 1] = f
+    return f
+end
+
+AuctionFrame = { IsShown = function() return true end }
+
+local world = {
+    canQuery = true,
+    canAll = true,
+    query = nil,
+    listings = {},
+    pageRows = {},
+    batch = 0,
+    total = 0,
+}
+
+function CanSendAuctionQuery()
+    return world.canQuery, world.canAll
+end
+
+local function SlicePage(rows, page)
+    local out = {}
+    local startIndex = (page or 0) * 50 + 1
+    for i = startIndex, math.min(startIndex + 49, #rows) do
+        out[#out + 1] = rows[i]
+    end
+    return out, #rows
+end
+
+function QueryAuctionItems(name, _, _, _, _, _, page, _, _, getAll)
+    world.query = { name = name or "", page = page or 0, getAll = getAll and true or false }
+    local rows = world.listings
+    if name and name ~= "" then
+        local filtered = {}
+        for _, row in ipairs(world.listings) do
+            if row.name == name then filtered[#filtered + 1] = row end
+        end
+        rows = filtered
+    end
+    if getAll and world.fakeGetAll then
+        world.pageRows, world.total = SlicePage(rows, 0)
+        world.batch = #world.pageRows
+        world.total = #rows
+        return
+    end
+    if getAll and world.bulkGetAll then
+        world.pageRows = rows
+        world.batch = #rows
+        world.total = #rows
+        return
+    end
+    world.pageRows, world.total = SlicePage(rows, page or 0)
+    world.batch = #world.pageRows
+    world.total = #rows
+end
+
+function GetNumAuctionItems()
+    return world.batch, world.total
+end
+
+function GetAuctionItemInfo(_, index)
+    local row = world.pageRows[index]
+    if not row then return nil end
+    return row.name, row.texture or "icon", row.count, row.quality or 1, true, 1,
+        row.minBid or 1, 1, row.buyout, 0, nil, row.owner or "Seller", 0, row.itemId, true
+end
+
+function GetAuctionItemLink(_, index)
+    local row = world.pageRows[index]
+    if not row then return nil end
+    return "item:" .. tostring(row.itemId or 1)
+end
+
+dofile("GokoxAH_Core/Scanner.lua")
+
+local scannerFrame = AH.Scanner.frame
+local function PumpScan()
+    local onUpdate = scannerFrame:GetScript("OnUpdate")
+    if onUpdate then onUpdate() end
+end
+local function DeliverPage()
+    local onEvent = scannerFrame:GetScript("OnEvent")
+    if onEvent then onEvent(scannerFrame, "AUCTION_ITEM_LIST_UPDATE") end
+end
+local function DriveScan(maxSteps)
+    maxSteps = maxSteps or 40
+    for _ = 1, maxSteps do
+        if not AH.IsScanning() then return true end
+        PumpScan()
+        if AH.Scanner.waiting then
+            DeliverPage()
+        elseif AH.Scanner.bulkHarvesting then
+            PumpScan()
+        end
+        clock = clock + 0.3
+    end
+    return not AH.IsScanning()
+end
+
+local function MakePotionPages()
+    local rows = {}
+    -- Pages 0-1: expensive singles. Page 2: cheap stacks of 20 at 48g/unit.
+    for i = 1, 100 do
+        rows[#rows + 1] = {
+            name = "Potion of Speed", itemId = 40211, count = 1,
+            buyout = 530000, owner = "Seller" .. i,
+        }
+    end
+    for i = 1, 20 do
+        rows[#rows + 1] = {
+            name = "Potion of Speed", itemId = 40211, count = 20,
+            buyout = 9600000, owner = "Stacker" .. i,
+        }
+    end
+    return rows
+end
+
+world.listings = MakePotionPages()
+world.fakeGetAll = false
+world.bulkGetAll = false
+world.canAll = true
+local itemMin, itemCount, itemDone = nil, 0, false
+ok(AH.StartItemScan("Potion of Speed", function(_, auctions)
+    itemCount = #(auctions or {})
+    for _, a in ipairs(auctions or {}) do
+        if a.unit and a.unit > 0 and (not itemMin or a.unit < itemMin) then
+            itemMin = a.unit
+        end
+    end
+end, function() itemDone = true end), "item scan starts")
+ok(DriveScan(30), "multi-page item scan finishes")
+ok(itemDone == true, "item scan fires completion after the last page")
+ok(itemCount == 120, "item scan accumulates every page")
+ok(itemMin == 480000, "item scan finds the 48g stack price on a later page")
+
+world.listings = MakePotionPages()
+for i = 1, 60 do
+    world.listings[#world.listings + 1] = {
+        name = "Dreamfoil", itemId = 13463, count = 20, buyout = 200000, owner = "Herb" .. i,
+    }
+end
+local queueMins = {}
+local queueDone = false
+ok(AH.StartQueueScan({ "Potion of Speed", "Dreamfoil" }, function(name, auctions)
+    local best
+    for _, a in ipairs(auctions or {}) do
+        if a.unit and a.unit > 0 and (not best or a.unit < best) then best = a.unit end
+    end
+    queueMins[name] = best
+end, function() queueDone = true end), "queue scan starts")
+ok(DriveScan(40), "multi-page queue scan finishes")
+ok(queueDone == true, "queue scan completes both items")
+ok(queueMins["Potion of Speed"] == 480000, "queue scan walks later Potion of Speed pages")
+ok(queueMins["Dreamfoil"] == 10000, "queue scan records Dreamfoil unit price")
+
+local fullRows = {}
+for i = 1, 200 do
+    fullRows[#fullRows + 1] = {
+        name = "Linen Cloth", itemId = 2589, count = 20, buyout = 2000 + i, owner = "Cloth" .. i,
+    }
+end
+world.listings = fullRows
+world.fakeGetAll = true
+world.bulkGetAll = false
+world.canAll = true
+local fakeDone, fakeOk = false, false
+ok(AH.StartFullScan(function(okScan) fakeDone = true; fakeOk = okScan end), "fake getAll full scan starts")
+ok(DriveScan(30), "fake getAll scan continues through later pages")
+ok(fakeDone and fakeOk, "fake getAll scan finishes successfully")
+ok(AH.Scanner.map[2589] and AH.Scanner.map[2589].numAuctions == 200, "fake getAll harvests all 200 auctions")
+
+local bulkRows = {}
+for i = 1, 1000 do
+    bulkRows[#bulkRows + 1] = {
+        name = "Copper Ore", itemId = 2770, count = 20, buyout = 4000, owner = "Miner" .. i,
+    }
+end
+world.listings = bulkRows
+world.fakeGetAll = false
+world.bulkGetAll = true
+world.canAll = true
+local bulkDone, bulkOk = false, false
+local bulkReads = 0
+local origGetInfo = GetAuctionItemInfo
+function GetAuctionItemInfo(list, index)
+    bulkReads = bulkReads + 1
+    return origGetInfo(list, index)
+end
+ok(AH.StartFullScan(function(okScan) bulkDone = true; bulkOk = okScan end), "bulk getAll scan starts")
+PumpScan() -- send getAll
+DeliverPage() -- detect bulk dump without reading 1000 rows in the event
+ok(AH.Scanner.bulkHarvesting == true, "bulk getAll starts chunked harvest")
+ok(bulkReads == 0, "bulk getAll does not read every row in the list-update event")
+ok(DriveScan(20), "bulk getAll chunk harvest finishes")
+ok(bulkDone and bulkOk, "bulk getAll scan finishes successfully")
+ok(AH.Scanner.map[2770] and AH.Scanner.map[2770].numAuctions == 1000, "bulk getAll harvests all 1000 auctions")
+ok(bulkReads >= 1000, "bulk getAll eventually reads every auction row")
+GetAuctionItemInfo = origGetInfo
+
+world.listings = fullRows
+world.fakeGetAll = false
+world.bulkGetAll = false
+world.canAll = false
+local pagedDone, pagedOk = false, false
+ok(AH.StartFullScan(function(okScan) pagedDone = true; pagedOk = okScan end), "full scan starts when canQueryAll is false")
+ok(DriveScan(30), "paged full scan finishes without getAll")
+ok(pagedDone and pagedOk, "paged full scan succeeds when canQueryAll is false")
+ok(AH.Scanner.map[2589] and AH.Scanner.map[2589].numAuctions == 200, "paged full scan harvests all 200 auctions")
+ok(world.query and world.query.getAll == false, "canQueryAll=false uses paged queries")
 
 local function localFunctionNames(path)
     local names = {}

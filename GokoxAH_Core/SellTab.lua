@@ -10,12 +10,98 @@ local bagItems = {}
 local liveAuctions = {}
 local postQueue = {}
 local postingAll = false
+local postAllSkippedUnpriced = 0
 local sellRows, compRows = {}, {}
 local nonConsQueue = {}
 local nonConsReady = false
 local nonConsScanning = false
 local sellScanTip
+local sellScanPending = false
+local bidManual = false
+local fillingMoney = false
 local RefreshBagList
+
+function AH.CopperToGSC(copper)
+    copper = math.floor(tonumber(copper) or 0)
+    if copper < 0 then copper = 0 end
+    local gold = math.floor(copper / 10000)
+    local silver = math.floor((copper % 10000) / 100)
+    local cop = copper % 100
+    return gold, silver, cop
+end
+
+function AH.GSCToCopper(gold, silver, copper)
+    gold = tonumber(gold) or 0
+    silver = tonumber(silver) or 0
+    copper = tonumber(copper) or 0
+    if gold < 0 then gold = 0 end
+    if silver < 0 then silver = 0 end
+    if copper < 0 then copper = 0 end
+    return math.floor(gold * 10000 + silver * 100 + copper + 0.5)
+end
+
+local function SetMoneyBoxes(gBox, sBox, cBox, copper)
+    if not gBox or not sBox or not cBox then return end
+    copper = math.floor(tonumber(copper) or 0)
+    fillingMoney = true
+    if copper > 0 then
+        local g, s, c = AH.CopperToGSC(copper)
+        gBox:SetText(tostring(g))
+        sBox:SetText(tostring(s))
+        cBox:SetText(tostring(c))
+    else
+        gBox:SetText("")
+        sBox:SetText("")
+        cBox:SetText("")
+    end
+    fillingMoney = false
+end
+
+local function ReadMoneyBoxes(gBox, sBox, cBox)
+    if not gBox or not sBox or not cBox then return 0 end
+    return AH.GSCToCopper(gBox:GetText(), sBox:GetText(), cBox:GetText())
+end
+
+local function SellBuyoutCopper()
+    local s = AH.ui and AH.ui.sell
+    if not s then return 0 end
+    if s.buyoutG then
+        return ReadMoneyBoxes(s.buyoutG, s.buyoutS, s.buyoutC)
+    end
+    return tonumber(s.buyoutBox and s.buyoutBox:GetText()) or 0
+end
+
+local function SellBidCopper()
+    local s = AH.ui and AH.ui.sell
+    if not s then return 0 end
+    if s.bidG then
+        return ReadMoneyBoxes(s.bidG, s.bidS, s.bidC)
+    end
+    return tonumber(s.bidBox and s.bidBox:GetText()) or 0
+end
+
+local function SetSellBuyout(copper)
+    local s = AH.ui and AH.ui.sell
+    if not s then return end
+    copper = math.floor(tonumber(copper) or 0)
+    if s.buyoutG then
+        SetMoneyBoxes(s.buyoutG, s.buyoutS, s.buyoutC, copper)
+    elseif s.buyoutBox then
+        s.buyoutBox:SetText(copper > 0 and tostring(copper) or "")
+    end
+    if not bidManual then
+        if s.bidG then
+            SetMoneyBoxes(s.bidG, s.bidS, s.bidC, copper)
+        elseif s.bidBox then
+            s.bidBox:SetText(copper > 0 and tostring(copper) or "")
+        end
+    end
+end
+
+local function ClearSellPrices()
+    bidManual = false
+    SetSellBuyout(0)
+end
 
 local function Options()
     AH.InitDB()
@@ -197,32 +283,42 @@ function AH.BuildNonConsumablePostQueue(items, priceFor, options)
                 local rec = AH.GetItemRecord(item.itemId)
                 avg = rec and rec.avgPrice
             end
-            local auctions = market > 0 and { { unit = market, count = 1 } } or {}
-            local guard = AH.ApplySellGuardrails and AH.ApplySellGuardrails(auctions, avg, vendor, market, options)
-            if guard and guard.betterVendored then
-                options._skippedVendor = (options._skippedVendor or 0) + 1
-            elseif guard and guard.crash then
-                options._skippedCrash = (options._skippedCrash or 0) + 1
-            elseif market > 0 or vendor > 0 then
-                local unit = (guard and guard.unit) or AH.SafeSellUnit(market, vendor, options)
-                local maxStack = tonumber(item.maxStack) or 1
-                if maxStack < 1 then maxStack = 1 end
-                local count = tonumber(item.count) or 1
-                local stack = math.min(count, maxStack)
-                if stack < 1 then stack = 1 end
-                local stacks = math.max(1, math.floor(count / stack))
-                queue[#queue + 1] = {
-                    itemId = item.itemId,
-                    name = item.name,
-                    link = item.link,
-                    count = count,
-                    vendorPrice = vendor,
-                    marketUnit = market,
-                    unitPrice = unit,
-                    stack = stack,
-                    stacks = stacks,
-                    buyout = math.floor(unit * stack + 0.5),
-                }
+            if market <= 0 then
+                options._skippedUnpriced = (options._skippedUnpriced or 0) + 1
+            else
+                local auctions = { { unit = market, count = 1 } }
+                local guard = AH.ApplySellGuardrails and AH.ApplySellGuardrails(auctions, avg, vendor, market, options)
+                if guard and guard.betterVendored then
+                    options._skippedVendor = (options._skippedVendor or 0) + 1
+                elseif guard and guard.crash then
+                    options._skippedCrash = (options._skippedCrash or 0) + 1
+                elseif guard and (guard.noPrice or (guard.market or 0) <= 0 or (guard.unit or 0) <= 0) then
+                    options._skippedUnpriced = (options._skippedUnpriced or 0) + 1
+                else
+                    local unit = (guard and guard.unit) or AH.SafeSellUnit(market, vendor, options)
+                    if unit and unit > 0 then
+                        local maxStack = tonumber(item.maxStack) or 1
+                        if maxStack < 1 then maxStack = 1 end
+                        local count = tonumber(item.count) or 1
+                        local stack = math.min(count, maxStack)
+                        if stack < 1 then stack = 1 end
+                        local stacks = math.max(1, math.floor(count / stack))
+                        queue[#queue + 1] = {
+                            itemId = item.itemId,
+                            name = item.name,
+                            link = item.link,
+                            count = count,
+                            vendorPrice = vendor,
+                            marketUnit = market,
+                            unitPrice = unit,
+                            stack = stack,
+                            stacks = stacks,
+                            buyout = math.floor(unit * stack + 0.5),
+                        }
+                    else
+                        options._skippedUnpriced = (options._skippedUnpriced or 0) + 1
+                    end
+                end
             end
         end
     end
@@ -349,9 +445,15 @@ local function FillPostFields()
     selected._guard = quote
     if s.guardText then
         local bits = {}
-        if quote.betterVendored then bits[#bits + 1] = "|cffff5555Better vendored|r" end
-        if quote.baitSkipped then bits[#bits + 1] = "|cffe0c56eBait skipped|r" end
-        if quote.crash then bits[#bits + 1] = "|cffff555535%+ below avg|r" end
+        if sellScanPending then
+            bits[#bits + 1] = "|cff8ec4eaScanning " .. (selected.name or "item") .. "...|r"
+        elseif quote.noPrice or quote.source == "none" or (quote.market or 0) <= 0 then
+            bits[#bits + 1] = "|cffff5555No AH price found — enter price manually|r"
+        else
+            if quote.betterVendored then bits[#bits + 1] = "|cffff5555Better vendored|r" end
+            if quote.baitSkipped then bits[#bits + 1] = "|cffe0c56eBait skipped|r" end
+            if quote.crash then bits[#bits + 1] = "|cffff555535%+ below avg|r" end
+        end
         s.guardText:SetText(table.concat(bits, "   "))
     end
     local maxStack = selected.maxStack or MaxStack(selected.itemId, selected.link)
@@ -366,9 +468,13 @@ local function FillPostFields()
         s.stacksBox:SetText(tostring(stacks))
     end
     selected._lastStack = stack
-    local buyout = math.floor((unit or 0) * stack + 0.5)
-    s.buyoutBox:SetText(tostring(buyout))
-    if s.bidBox then s.bidBox:SetText(tostring(buyout)) end
+    if sellScanPending or quote.noPrice or quote.source == "none" or (unit or 0) <= 0 then
+        ClearSellPrices()
+    else
+        local buyout = math.floor((unit or 0) * stack + 0.5)
+        bidManual = false
+        SetSellBuyout(buyout)
+    end
     AH.SellTab_UpdateMoney()
 end
 
@@ -378,7 +484,8 @@ function AH.SellTab_UpdateMoney()
     local s = ui.sell
     local stack = tonumber(s.stackBox:GetText()) or 1
     local stacks = tonumber(s.stacksBox:GetText()) or 1
-    local buyout = tonumber(s.buyoutBox:GetText()) or 0
+    if stack < 1 then stack = 1 end
+    local buyout = SellBuyoutCopper()
     local duration = Options().duration or 2
     local deposit = 0
     if CalculateAuctionDeposit then
@@ -390,29 +497,57 @@ function AH.SellTab_UpdateMoney()
     local net = AH.NetAfterCut(gross) - deposit
     s.depositText:SetText("Deposit  " .. AH.FormatMoney(deposit))
     s.netText:SetText("Net after 5%  " .. AH.FormatMoney(math.max(0, net)))
+    if s.priceSummary then
+        local unit = math.floor(buyout / stack + 0.5)
+        local unitText = (AH.FormatMoney and AH.FormatMoney(unit)) or tostring(unit)
+        local stackText = (AH.FormatMoney and AH.FormatMoney(buyout)) or tostring(buyout)
+        s.priceSummary:SetText("Unit: " .. unitText .. "    Stack (" .. tostring(stack) .. "): " .. stackText)
+    end
 end
 
 function AH.SellTab_SelectItem(item, keepStacks)
     if not item then return end
     selected = item
     liveAuctions = {}
+    sellScanPending = false
+    bidManual = false
     if AH.ui and AH.ui.sell then
         AH.ui.sell.keepStacks = keepStacks and true or false
     end
     RefreshBagList()
     AH.SellTab_RefreshCompeting()
     if selected.name and AH.IsAuctionHouseOpen and AH.IsAuctionHouseOpen() then
-        if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus then
-            AH.ui.sell.scanStatus:SetText("Scanning " .. selected.name .. "...")
+        sellScanPending = true
+        ClearSellPrices()
+        if AH.ui and AH.ui.sell then
+            if AH.ui.sell.scanStatus then
+                AH.ui.sell.scanStatus:SetText("Scanning " .. selected.name .. "...")
+            end
+            if AH.ui.sell.guardText then
+                AH.ui.sell.guardText:SetText("|cff8ec4eaScanning " .. selected.name .. "...|r")
+            end
         end
-        AH.StartItemScan(selected.name, function(_, auctions)
+        AH.SellTab_UpdateMoney()
+        local started = AH.StartItemScan(selected.name, function(_, auctions)
+            sellScanPending = false
             liveAuctions = auctions or {}
             AH.SellTab_RefreshCompeting()
             FillPostFields()
+            if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus then
+                AH.ui.sell.scanStatus:SetText("")
+            end
         end)
+        if not started then
+            sellScanPending = false
+            FillPostFields()
+        end
     else
         FillPostFields()
     end
+end
+
+function AH.SellTab_IsScanPending()
+    return sellScanPending and true or false
 end
 
 RefreshBagList = function()
@@ -514,14 +649,24 @@ local function PostCurrent()
         AH.Print("Select a bag item to sell.")
         return false
     end
+    if sellScanPending then
+        AH.Print("Wait for scan to finish before posting.")
+        return false
+    end
     local ui = AH.ui.sell
     local stack = tonumber(ui.stackBox:GetText()) or 1
     local stacks = tonumber(ui.stacksBox:GetText()) or 1
-    local buyout = tonumber(ui.buyoutBox:GetText()) or 0
-    local bid = ui.bidBox and tonumber(ui.bidBox:GetText()) or buyout
+    local buyout = SellBuyoutCopper()
+    local bid = SellBidCopper()
+    if bid <= 0 then bid = buyout end
     local duration = Options().duration or 2
+    local quote = selected._guard
     if buyout <= 0 then
-        AH.Print("Set a buyout price first.")
+        if quote and (quote.noPrice or quote.source == "none") then
+            AH.Print("No AH price found — enter price manually.")
+        else
+            AH.Print("Set a buyout price first.")
+        end
         return false
     end
     local rec = AH.GetItemRecord(selected.itemId)
@@ -567,13 +712,25 @@ local function StepPostAll()
     if not postingAll then return end
     if #postQueue == 0 then
         postingAll = false
+        if postAllSkippedUnpriced > 0 then
+            AH.Print("Skipped " .. postAllSkippedUnpriced .. " unpriced item(s).")
+        end
         AH.Print("Post All finished.")
         AH.SellTab_Refresh()
         return
     end
     selected = table.remove(postQueue, 1)
     liveAuctions = {}
+    sellScanPending = false
     FillPostFields()
+    local rec = selected and selected.itemId and AH.GetItemRecord and AH.GetItemRecord(selected.itemId)
+    local market = rec and tonumber(rec.currentMin) or 0
+    local buyout = SellBuyoutCopper()
+    if market <= 0 or buyout <= 0 then
+        postAllSkippedUnpriced = postAllSkippedUnpriced + 1
+        StepPostAll()
+        return
+    end
     PostCurrent()
     -- Continue after a short OnUpdate delay so the AH can accept the next post.
     local waiter = AH.ui.sell.waiter
@@ -620,7 +777,7 @@ function AH.SellTab_Create(parent)
 
     local compScroll = CreateFrame("ScrollFrame", "GokoxAHSellCompScroll", right, "UIPanelScrollFrameTemplate")
     compScroll:SetPoint("TOPLEFT", 0, -20)
-    compScroll:SetPoint("BOTTOMRIGHT", -22, 138)
+    compScroll:SetPoint("BOTTOMRIGHT", -22, 176)
     local compChild = CreateFrame("Frame", nil, compScroll)
     compChild:SetSize(500, 1)
     compScroll:SetScrollChild(compChild)
@@ -632,7 +789,7 @@ function AH.SellTab_Create(parent)
     local controls = CreateFrame("Frame", nil, right)
     controls:SetPoint("BOTTOMLEFT", 6, 6)
     controls:SetPoint("BOTTOMRIGHT", -6, 6)
-    controls:SetHeight(128)
+    controls:SetHeight(168)
 
     local function Label(text, x, y)
         local fs = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
@@ -640,23 +797,45 @@ function AH.SellTab_Create(parent)
         fs:SetText(text)
         return fs
     end
+    local function CoinLabel(text, box)
+        local fs = controls:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        fs:SetPoint("LEFT", box, "RIGHT", 2, 0)
+        fs:SetText(text)
+        return fs
+    end
     Label("Stack", 0, 0)
     Label("Stacks", 70, 0)
-    Label("Buyout (copper)", 140, 0)
-    Label("Bid (copper)", 270, 0)
-    Label("Duration", 400, 0)
+    Label("Duration", 140, 0)
+    Label("Buyout", 0, -42)
+    Label("Bid", 250, -42)
 
     local stackBox = AH.MakeEdit(controls, 56)
     stackBox:SetPoint("TOPLEFT", 0, -16)
     local stacksBox = AH.MakeEdit(controls, 56)
     stacksBox:SetPoint("TOPLEFT", 70, -16)
-    local buyoutBox = AH.MakeEdit(controls, 120)
-    buyoutBox:SetPoint("TOPLEFT", 140, -16)
-    local bidBox = AH.MakeEdit(controls, 120)
-    bidBox:SetPoint("TOPLEFT", 270, -16)
+
+    local buyoutG = AH.MakeEdit(controls, 44)
+    buyoutG:SetPoint("TOPLEFT", 52, -40)
+    CoinLabel("g", buyoutG)
+    local buyoutS = AH.MakeEdit(controls, 32)
+    buyoutS:SetPoint("LEFT", buyoutG, "RIGHT", 16, 0)
+    CoinLabel("s", buyoutS)
+    local buyoutC = AH.MakeEdit(controls, 32)
+    buyoutC:SetPoint("LEFT", buyoutS, "RIGHT", 16, 0)
+    CoinLabel("c", buyoutC)
+
+    local bidG = AH.MakeEdit(controls, 44)
+    bidG:SetPoint("TOPLEFT", 280, -40)
+    CoinLabel("g", bidG)
+    local bidS = AH.MakeEdit(controls, 32)
+    bidS:SetPoint("LEFT", bidG, "RIGHT", 16, 0)
+    CoinLabel("s", bidS)
+    local bidC = AH.MakeEdit(controls, 32)
+    bidC:SetPoint("LEFT", bidS, "RIGHT", 16, 0)
+    CoinLabel("c", bidC)
 
     local durBtn = AH.MakeButton(controls, "24h", 56)
-    durBtn:SetPoint("TOPLEFT", 400, -16)
+    durBtn:SetPoint("TOPLEFT", 140, -16)
     durBtn:SetScript("OnClick", function(self)
         local opt = Options()
         local d = opt.duration or 2
@@ -669,7 +848,7 @@ function AH.SellTab_Create(parent)
     end)
 
     local underBtn = AH.MakeButton(controls, "Undercut 1c", 110)
-    underBtn:SetPoint("TOPLEFT", 464, -16)
+    underBtn:SetPoint("TOPLEFT", 204, -16)
     underBtn:SetScript("OnClick", function()
         local opt = Options()
         if opt.undercutMode == "copper" then
@@ -682,13 +861,19 @@ function AH.SellTab_Create(parent)
         FillPostFields()
     end)
 
+    local priceSummary = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    priceSummary:SetPoint("TOPLEFT", 0, -68)
+    priceSummary:SetPoint("RIGHT", controls, "RIGHT", 0, 0)
+    priceSummary:SetJustifyH("LEFT")
+    priceSummary:SetText("Unit: —    Stack: —")
+
     local depositText = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    depositText:SetPoint("TOPLEFT", 0, -46)
+    depositText:SetPoint("TOPLEFT", 0, -88)
     local netText = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    netText:SetPoint("TOPLEFT", 200, -46)
+    netText:SetPoint("TOPLEFT", 200, -88)
 
     local postBtn = AH.MakeButton(controls, "Post", 80)
-    postBtn:SetPoint("TOPLEFT", 0, -72)
+    postBtn:SetPoint("TOPLEFT", 0, -112)
     postBtn:SetScript("OnClick", function()
         PostCurrent()
         AH.SellTab_Refresh()
@@ -697,6 +882,7 @@ function AH.SellTab_Create(parent)
     postAllBtn:SetPoint("LEFT", postBtn, "RIGHT", 6, 0)
     postAllBtn:SetScript("OnClick", function()
         postingAll = true
+        postAllSkippedUnpriced = 0
         postQueue = {}
         for _, item in ipairs(bagItems) do
             postQueue[#postQueue + 1] = item
@@ -712,7 +898,7 @@ function AH.SellTab_Create(parent)
         AH.SellTab_PostNonCons()
     end)
     local nonConsStatus = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    nonConsStatus:SetPoint("TOPLEFT", 0, -96)
+    nonConsStatus:SetPoint("TOPLEFT", 0, -136)
     nonConsStatus:SetPoint("RIGHT", controls, "RIGHT", 0, 0)
     nonConsStatus:SetJustifyH("LEFT")
     nonConsStatus:SetText("")
@@ -726,30 +912,45 @@ function AH.SellTab_Create(parent)
         end
         AH.ui.sell.keepStacks = true
         local stack = tonumber(stackBox:GetText()) or 1
-        local unitBuyout = tonumber(buyoutBox:GetText()) or 0
+        local unitBuyout = SellBuyoutCopper()
         -- If the user is editing stack size, keep unit price and rewrite totals.
         local prevStack = selected._lastStack or stack
         if prevStack > 0 and unitBuyout > 0 then
             local unit = math.floor(unitBuyout / prevStack + 0.5)
-            buyoutBox:SetText(tostring(unit * stack))
-            if bidBox then bidBox:SetText(tostring(unit * stack)) end
+            SetSellBuyout(unit * stack)
         end
         selected._lastStack = stack
         AH.SellTab_UpdateMoney()
     end
+    local function OnBuyoutChanged()
+        if fillingMoney then return end
+        if selected then selected._lastStack = tonumber(stackBox:GetText()) or 1 end
+        if not bidManual then
+            SetMoneyBoxes(bidG, bidS, bidC, SellBuyoutCopper())
+        end
+        AH.SellTab_UpdateMoney()
+    end
+    local function OnBidChanged()
+        if fillingMoney then return end
+        bidManual = true
+        AH.SellTab_UpdateMoney()
+    end
     stackBox:SetScript("OnTextChanged", RecalcStackPrice)
     stacksBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
-    buyoutBox:SetScript("OnTextChanged", function()
-        if selected then selected._lastStack = tonumber(stackBox:GetText()) or 1 end
-        AH.SellTab_UpdateMoney()
-    end)
-    bidBox:SetScript("OnTextChanged", function() AH.SellTab_UpdateMoney() end)
+    buyoutG:SetScript("OnTextChanged", OnBuyoutChanged)
+    buyoutS:SetScript("OnTextChanged", OnBuyoutChanged)
+    buyoutC:SetScript("OnTextChanged", OnBuyoutChanged)
+    bidG:SetScript("OnTextChanged", OnBidChanged)
+    bidS:SetScript("OnTextChanged", OnBidChanged)
+    bidC:SetScript("OnTextChanged", OnBidChanged)
 
     local scanStatus = right:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     scanStatus:SetPoint("TOPLEFT", 8, -22)
     scanStatus:SetText("")
     local guardText = controls:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    guardText:SetPoint("TOPLEFT", 280, -46)
+    guardText:SetPoint("TOPLEFT", 280, -88)
+    guardText:SetPoint("RIGHT", controls, "RIGHT", 0, 0)
+    guardText:SetJustifyH("LEFT")
     guardText:SetText("")
 
     local waiter = CreateFrame("Frame", nil, pane)
@@ -762,8 +963,13 @@ function AH.SellTab_Create(parent)
         compEmpty = empty,
         stackBox = stackBox,
         stacksBox = stacksBox,
-        buyoutBox = buyoutBox,
-        bidBox = bidBox,
+        buyoutG = buyoutG,
+        buyoutS = buyoutS,
+        buyoutC = buyoutC,
+        bidG = bidG,
+        bidS = bidS,
+        bidC = bidC,
+        priceSummary = priceSummary,
         scanStatus = scanStatus,
         guardText = guardText,
         depositText = depositText,
@@ -897,6 +1103,7 @@ function AH.SellTab_PostNonCons()
         local qopt = Options()
         qopt._skippedVendor = 0
         qopt._skippedCrash = 0
+        qopt._skippedUnpriced = 0
         nonConsQueue = AH.BuildNonConsumablePostQueue(eligible, function(item)
             return PriceForItem(item, liveMins)
         end, qopt)
@@ -909,6 +1116,9 @@ function AH.SellTab_PostNonCons()
         end
         if (qopt._skippedCrash or 0) > 0 then
             AH.Print("Skipped " .. qopt._skippedCrash .. " item(s) priced 35%+ below average.")
+        end
+        if (qopt._skippedUnpriced or 0) > 0 then
+            AH.Print("Skipped " .. qopt._skippedUnpriced .. " unpriced item(s) with no live or saved AH price.")
         end
         if nonConsReady then
             AH.Print("Non-consumable queue ready. Click Post Non-Cons to post the next item.")

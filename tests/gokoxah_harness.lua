@@ -159,6 +159,22 @@ for _, d in ipairs(found10.dips) do
 end
 ok(sawRune, "configurable dip threshold catches -10%")
 
+local gearDb = {
+    ["2592"] = { name = "Wool Cloth", currentMin = 50, vendorPrice = 80, itemClass = "Trade Goods" },
+    ["1710"] = { name = "Greater Healing Potion", currentMin = 40, vendorPrice = 90, itemClass = "Consumable" },
+    ["6349"] = { name = "Formula: Enchant", currentMin = 100, vendorPrice = 250, itemClass = "Recipe" },
+    ["19019"] = { name = "Thunderfury", currentMin = 1000, vendorPrice = 5000, itemClass = "Weapon" },
+    ["12640"] = { name = "Lionheart Helm", currentMin = 800, vendorPrice = 2000, itemClass = "Armor" },
+}
+local gearFound = AH.DetectInvestOpportunities(gearDb, { dipThreshold = 20 })
+local flipNames = {}
+for _, flip in ipairs(gearFound.vendorFlips) do
+    flipNames[flip.name] = true
+end
+ok(flipNames["Wool Cloth"] and flipNames["Greater Healing Potion"] and flipNames["Formula: Enchant"], "vendor flips keep Trade Goods, Consumables, and Recipes")
+ok(not flipNames["Thunderfury"] and not flipNames["Lionheart Helm"], "vendor flips exclude Weapon and Armor BoEs")
+ok(#gearFound.vendorFlips == 3, "vendor flips list contains only non-gear items")
+
 ---------------------------------------------------------------------------
 -- Price change log, snapshot cap, biggest changes ranking
 ---------------------------------------------------------------------------
@@ -412,6 +428,20 @@ ok(getAll[10] == true, "getAll query getAll is arg 10")
 local itemQ = AH.AuctionQueryArgs("Dreamfoil", 0, false)
 ok(itemQ[1] == "Dreamfoil" and itemQ[7] == 0 and itemQ[10] == false, "item query keeps 3.3.5a arg order")
 
+local classQ = AH.AuctionQueryArgs("", 0, false, 6)
+ok(classQ[5] == 6, "category query puts classIndex 6 in arg 5")
+ok(classQ[2] == nil and classQ[3] == nil and classQ[4] == nil, "category query leaves level/slot filters nil")
+ok(classQ[6] == nil and classQ[8] == nil and classQ[9] == nil, "category query leaves unused filters nil")
+ok(classQ[7] == 0 and classQ[10] == false, "category query stays on page 0 without getAll")
+
+local vendorClasses = AH.VendorFlipClassIndices()
+local vendorSet = {}
+for _, idx in ipairs(vendorClasses) do vendorSet[idx] = true end
+ok(not vendorSet[1] and not vendorSet[2] and not vendorSet[12], "VendorFlipClassIndices excludes Weapon, Armor, and Quest")
+ok(vendorSet[3] and vendorSet[4] and vendorSet[5] and vendorSet[6], "VendorFlipClassIndices includes Container, Consumable, Glyph, Trade Goods")
+ok(vendorSet[7] and vendorSet[8] and vendorSet[9] and vendorSet[10] and vendorSet[11], "VendorFlipClassIndices includes Projectile, Quiver, Recipe, Gem, Miscellaneous")
+ok(#vendorClasses == 9, "VendorFlipClassIndices returns the 9 vendor-item categories")
+
 local mixed = {
     { name = "Dreamfoil" },
     { name = "Dreamfoil Blade" },
@@ -644,13 +674,22 @@ local function SlicePage(rows, page)
     return out, #rows
 end
 
-function QueryAuctionItems(name, _, _, _, _, _, page, _, _, getAll)
-    world.query = { name = name or "", page = page or 0, getAll = getAll and true or false }
+function QueryAuctionItems(name, _, _, _, classIndex, _, page, _, _, getAll)
+    world.query = { name = name or "", page = page or 0, getAll = getAll and true or false, classIndex = classIndex }
+    world.queries = world.queries or {}
+    world.queries[#world.queries + 1] = world.query
     local rows = world.listings
     if name and name ~= "" then
         local filtered = {}
         for _, row in ipairs(world.listings) do
             if row.name == name then filtered[#filtered + 1] = row end
+        end
+        rows = filtered
+    end
+    if classIndex then
+        local filtered = {}
+        for _, row in ipairs(rows) do
+            if row.classIndex == classIndex then filtered[#filtered + 1] = row end
         end
         rows = filtered
     end
@@ -824,6 +863,48 @@ ok(DriveScan(30), "paged full scan finishes without getAll")
 ok(pagedDone and pagedOk, "paged full scan succeeds when canQueryAll is false")
 ok(AH.Scanner.map[2589] and AH.Scanner.map[2589].numAuctions == 200, "paged full scan harvests all 200 auctions")
 ok(world.query and world.query.getAll == false, "canQueryAll=false uses paged queries")
+
+local categoryRows = {}
+for i = 1, 60 do
+    categoryRows[#categoryRows + 1] = {
+        name = "Linen Cloth", itemId = 2589, count = 20, buyout = 1400, owner = "Cloth" .. i, classIndex = 6,
+    }
+end
+for i = 1, 20 do
+    categoryRows[#categoryRows + 1] = {
+        name = "Greater Healing Potion", itemId = 1710, count = 5, buyout = 500, owner = "Alch" .. i, classIndex = 4,
+    }
+end
+for i = 1, 10 do
+    categoryRows[#categoryRows + 1] = {
+        name = "Lionheart Helm", itemId = 12640, count = 1, buyout = 100000, owner = "Smith" .. i, classIndex = 2,
+    }
+end
+world.listings = categoryRows
+world.fakeGetAll = false
+world.bulkGetAll = false
+world.canAll = false
+world.queries = {}
+local catDone, catOk = false, false
+ok(AH.StartCategoryScan({ 6, 4 }, function(okScan) catDone = true; catOk = okScan end), "category scan starts")
+ok(DriveScan(30), "category scan finishes across categories and pages")
+ok(catDone and catOk, "category scan completes successfully")
+ok(AH.Scanner.map[2589] and AH.Scanner.map[2589].numAuctions == 60, "category scan harvests both Trade Goods pages")
+ok(AH.Scanner.map[1710] and AH.Scanner.map[1710].numAuctions == 20, "category scan harvests the Consumable category")
+ok(AH.Scanner.map[12640] == nil, "category scan does not harvest Armor when that class is omitted")
+local sawTrade, sawConsumable, sawArmor = false, false, false
+local tradePages = {}
+for _, q in ipairs(world.queries or {}) do
+    if q.classIndex == 6 then sawTrade = true; tradePages[q.page or 0] = true end
+    if q.classIndex == 4 then sawConsumable = true end
+    if q.classIndex == 2 then sawArmor = true end
+end
+ok(sawTrade and tradePages[0] and tradePages[1], "category scan pages through Trade Goods")
+ok(sawConsumable, "category scan queries the Consumable category")
+ok(not sawArmor, "category scan never queries Armor")
+local realm = AH.GetRealmDB()
+ok(realm.items["2589"] and realm.items["2589"].currentMin == 70, "category scan commits Trade Goods prices")
+ok(realm.items["1710"] and realm.items["1710"].itemClass == "Consumable", "category scan stores itemClass from the scanned category")
 
 local function localFunctionNames(path)
     local names = {}

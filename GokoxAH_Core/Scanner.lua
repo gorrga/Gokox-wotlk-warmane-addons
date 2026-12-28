@@ -43,6 +43,11 @@ local scanner = {
     bulkHarvesting = false,
     bulkIndex = 0,
     bulkTotal = 0,
+    categoryIndices = {},
+    categoryIndex = 0,
+    currentClassIndex = nil,
+    currentClassName = nil,
+    needNextCategory = false,
 }
 
 AH.Scanner = scanner
@@ -73,6 +78,17 @@ end
 local function VendorOf(itemId, link)
     if AH.GetVendorPrice then return AH.GetVendorPrice(itemId, link) end
     if GetItemInfo then return select(11, GetItemInfo(link or itemId)) end
+    return nil
+end
+
+local function ClassOf(itemId, link)
+    if GetItemInfo then
+        local class = select(6, GetItemInfo(link or itemId))
+        if class and class ~= "" then return class end
+    end
+    if scanner.mode == "category" and scanner.currentClassName and scanner.currentClassName ~= "" then
+        return scanner.currentClassName
+    end
     return nil
 end
 
@@ -132,6 +148,10 @@ local function ProgressState()
             done = 0
             total = 1
         end
+    elseif kind == "category" then
+        done = scanner.page or 0
+        total = scanner.pages or 0
+        if total <= 0 then total = 1 end
     end
     local eta = AH.ScanETA(done, math.max(total, 1), AvgQueryTime())
     local pct = 0
@@ -235,12 +255,15 @@ local function HarvestRows(rows, intoMap, intoAuctions)
                     local rec = intoMap[itemId]
                     if not rec then
                         intoMap[itemId] = {
-                            name = name, currentMin = unit, numAuctions = 1, vendorPrice = VendorOf(itemId, row.link),
+                            name = name, currentMin = unit, numAuctions = 1,
+                            vendorPrice = VendorOf(itemId, row.link),
+                            itemClass = ClassOf(itemId, row.link),
                         }
                     else
                         rec.numAuctions = (rec.numAuctions or 0) + 1
                         if unit < rec.currentMin then rec.currentMin = unit end
                         if name and not rec.name then rec.name = name end
+                        if not rec.itemClass then rec.itemClass = ClassOf(itemId, row.link) end
                     end
                 end
             end
@@ -300,12 +323,12 @@ function AH.StopScan()
     return false
 end
 
-local function SendQuery(name, page, getAll, exact)
+local function SendQuery(name, page, getAll, exact, classIndex)
     scanner.exact = exact and true or false
     scanner.retries = 0
     scanner.pendingRows = nil
     if AH.SendAuctionQuery then
-        if not AH.SendAuctionQuery(name, page, getAll) then return false end
+        if not AH.SendAuctionQuery(name, page, getAll, classIndex) then return false end
     else
         return false
     end
@@ -332,6 +355,23 @@ local function ResetItemPages()
     scanner.total = 0
     scanner.auctions = {}
     scanner.needItemPage = false
+end
+
+local function NextCategory()
+    scanner.categoryIndex = (scanner.categoryIndex or 0) + 1
+    local classIndex = scanner.categoryIndices and scanner.categoryIndices[scanner.categoryIndex]
+    if not classIndex then
+        Finish(true)
+        return
+    end
+    scanner.currentClassIndex = classIndex
+    scanner.currentClassName = AH.AuctionClassName and AH.AuctionClassName(classIndex) or ("Class " .. tostring(classIndex))
+    scanner.page = 0
+    scanner.pages = 0
+    scanner.total = 0
+    scanner.label = "Vendor scan: " .. (scanner.currentClassName or "category")
+    EmitProgress()
+    SendQuery("", 0, false, false, classIndex)
 end
 
 local function NextQueueItem()
@@ -457,6 +497,23 @@ local function AcceptPage(rows, batch, total)
             return
         end
         Finish(true)
+        return
+    end
+
+    if scanner.mode == "category" then
+        HarvestRows(rows, scanner.map, nil)
+        scanner.total = total or 0
+        scanner.pages = 1
+        if scanner.total > 0 then scanner.pages = math.ceil(scanner.total / PAGE_SIZE) end
+        scanner.collected = (scanner.page * PAGE_SIZE) + (batch or 0)
+        scanner.label = "Vendor scan: " .. (scanner.currentClassName or "category")
+        EmitProgress()
+        if scanner.total > 0 and (scanner.page + 1) * PAGE_SIZE < scanner.total and (batch or 0) > 0 then
+            scanner.page = scanner.page + 1
+            scanner.needSend = true
+            return
+        end
+        scanner.needNextCategory = true
         return
     end
 
@@ -596,12 +653,21 @@ local function Pump()
     if not canQuery then return end
     if scanner.needSend then
         scanner.needSend = false
-        SendQuery("", scanner.page, false, false)
+        if scanner.mode == "category" then
+            SendQuery("", scanner.page, false, false, scanner.currentClassIndex)
+        else
+            SendQuery("", scanner.page, false, false)
+        end
         return
     end
     if scanner.needItemPage then
         scanner.needItemPage = false
         SendQuery(scanner.currentName, scanner.page, false, true)
+        return
+    end
+    if scanner.needNextCategory then
+        scanner.needNextCategory = false
+        NextCategory()
         return
     end
     if scanner.needNext then
@@ -638,7 +704,12 @@ local function Begin(mode, onDone)
     scanner.onDone = onDone
     scanner.needSend = false
     scanner.needNext = false
+    scanner.needNextCategory = false
     scanner.needItemPage = false
+    scanner.categoryIndices = {}
+    scanner.categoryIndex = 0
+    scanner.currentClassIndex = nil
+    scanner.currentClassName = nil
     scanner.getAllTried = false
     scanner.queryTimes = {}
     scanner.startedAt = NowClock()
@@ -674,6 +745,22 @@ function AH.StartItemScan(itemName, onItem, onDone)
     ResetItemPages()
     scanner.label = "Scanning " .. itemName
     scanner.kickItem = itemName
+    EmitProgress()
+    return true
+end
+
+function AH.StartCategoryScan(classIndices, onDone)
+    local indices = {}
+    for i = 1, #(classIndices or {}) do
+        local idx = tonumber(classIndices[i])
+        if idx and idx > 0 then indices[#indices + 1] = idx end
+    end
+    if #indices == 0 then return false end
+    if not Begin("category", onDone) then return false end
+    scanner.categoryIndices = indices
+    scanner.categoryIndex = 0
+    scanner.needNextCategory = true
+    scanner.label = "Vendor scan"
     EmitProgress()
     return true
 end

@@ -133,6 +133,24 @@ function AH.InvestTab_Refresh()
     end
     if ui.minus then if view == "dips" then ui.minus:Show() else ui.minus:Hide() end end
     if ui.plus then if view == "dips" then ui.plus:Show() else ui.plus:Hide() end end
+    if ui.vendorScanBtn then
+        if view == "vendor" then ui.vendorScanBtn:Show() else ui.vendorScanBtn:Hide() end
+    end
+    if ui.vendorScanStatus then
+        if view == "vendor" then
+            ui.vendorScanStatus:Show()
+            if AH.IsScanning and AH.IsScanning() and AH.ScanProgress then
+                local scan = AH.ScanProgress()
+                if scan and scan.mode == "category" then
+                    ui.vendorScanStatus:SetText(scan.label or "Vendor scan")
+                end
+            elseif ui.vendorScanStatus:GetText() == "" then
+                ui.vendorScanStatus:SetText("|cff8b93a3Scans vendor-item categories only. Weapons and Armor are skipped.|r")
+            end
+        else
+            ui.vendorScanStatus:Hide()
+        end
+    end
 
     ShowHeader()
     local layout = ActiveLayout()
@@ -221,6 +239,8 @@ function AH.InvestTab_Refresh()
                 ui.empty:SetText("|cff8b93a3No price changes from the last scan yet.|r")
             elseif view == "resets" then
                 ui.empty:SetText("|cff8b93a3No affordable resets in the last depth snapshot.|r")
+            elseif view == "vendor" then
+                ui.empty:SetText("|cff8b93a3Click Scan Vendor Flips to scan vendor-item categories. Weapons and Armor are skipped.|r")
             else
                 ui.empty:SetText("|cff8b93a3Run a full scan to surface dips and vendor flips.|r")
             end
@@ -307,6 +327,31 @@ function AH.InvestTab_Create(parent)
     budgetPills["100"]:Hide()
     budgetPills["500"]:Hide()
 
+    local vendorScanBtn = AH.MakeButton(pane, "Scan Vendor Flips", 140)
+    vendorScanBtn:SetPoint("TOPLEFT", 0, -26)
+    vendorScanBtn:SetScript("OnClick", function()
+        if AH.IsScanning and AH.IsScanning() then
+            AH.Print("A scan is already running. Stop it first.")
+            return
+        end
+        if not AH.IsAuctionHouseOpen or not AH.IsAuctionHouseOpen() then
+            AH.Print("Open the Auction House to scan vendor flips.")
+            return
+        end
+        local indices = AH.VendorFlipClassIndices and AH.VendorFlipClassIndices() or {}
+        local started = AH.StartCategoryScan and AH.StartCategoryScan(indices, function(ok)
+            if ok and AH.InvestTab_Refresh then AH.InvestTab_Refresh() end
+        end)
+        if started and AH.ui and AH.ui.invest and AH.ui.invest.vendorScanStatus then
+            AH.ui.invest.vendorScanStatus:SetText("Vendor scan starting...")
+        end
+    end)
+    vendorScanBtn:Hide()
+    local vendorScanStatus = pane:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    vendorScanStatus:SetPoint("LEFT", vendorScanBtn, "RIGHT", 8, 0)
+    vendorScanStatus:SetText("")
+    vendorScanStatus:Hide()
+
     local clearBtn = AH.MakeButton(pane, "Clear Log", 100)
     clearBtn:SetPoint("TOPLEFT", 0, -26)
     clearBtn:SetScript("OnClick", function(self)
@@ -357,6 +402,8 @@ function AH.InvestTab_Create(parent)
         empty = empty,
         headers = headers,
         clearBtn = clearBtn,
+        vendorScanBtn = vendorScanBtn,
+        vendorScanStatus = vendorScanStatus,
         minus = minus,
         plus = plus,
         body = body,

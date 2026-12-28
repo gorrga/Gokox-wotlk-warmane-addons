@@ -7,13 +7,19 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-function AH.AuctionQueryArgs(name, page, getAll)
+-- Standard WotLK 3.3.5a GetAuctionItemClasses() order.
+AH.AUCTION_CLASSES_335 = {
+    "Weapon", "Armor", "Container", "Consumable", "Glyph", "Trade Goods",
+    "Projectile", "Quiver", "Recipe", "Gem", "Miscellaneous", "Quest",
+}
+
+function AH.AuctionQueryArgs(name, page, getAll, classIndex)
     return {
         name or "",
         nil, -- minLevel
         nil, -- maxLevel
         nil, -- invTypeIndex (nil = any; 0 is not "all")
-        nil, -- classIndex
+        classIndex, -- classIndex (nil = any category)
         nil, -- subclassIndex
         page or 0,
         nil, -- isUsable (nil = no restriction)
@@ -22,11 +28,48 @@ function AH.AuctionQueryArgs(name, page, getAll)
     }
 end
 
-function AH.SendAuctionQuery(name, page, getAll)
+function AH.SendAuctionQuery(name, page, getAll, classIndex)
     if not QueryAuctionItems then return false end
-    local a = AH.AuctionQueryArgs(name, page, getAll)
+    local a = AH.AuctionQueryArgs(name, page, getAll, classIndex)
     QueryAuctionItems(a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9], a[10])
     return true
+end
+
+function AH.AuctionClassName(classIndex)
+    classIndex = tonumber(classIndex)
+    if not classIndex then return nil end
+    if GetAuctionItemClasses then
+        local names = { GetAuctionItemClasses() }
+        if names[classIndex] and names[classIndex] ~= "" then
+            return names[classIndex]
+        end
+    end
+    return AH.AUCTION_CLASSES_335[classIndex]
+end
+
+local function IsExcludedVendorFlipClass(index, name)
+    if index == 1 or index == 2 or index == 12 then return true end
+    name = string.lower(tostring(name or ""))
+    return name == "weapon" or name == "armor" or name == "quest"
+end
+
+-- Category indices that can contain vendorable non-gear items.
+-- Excludes Weapon (1), Armor (2), and Quest (12).
+function AH.VendorFlipClassIndices()
+    local names
+    if GetAuctionItemClasses then
+        names = { GetAuctionItemClasses() }
+        if #names == 0 then names = nil end
+    end
+    local count = names and #names or #AH.AUCTION_CLASSES_335
+    local out = {}
+    for i = 1, count do
+        local name = names and names[i] or AH.AUCTION_CLASSES_335[i]
+        if not IsExcludedVendorFlipClass(i, name) then
+            out[#out + 1] = i
+        end
+    end
+    return out
 end
 
 function AH.CanQueryAuction(needAll)
@@ -127,7 +170,7 @@ function AH.ScanStatusText(state)
     local progress = ""
     if state.kind == "full" and state.bulk then
         progress = string.format("Processing %s / %s auctions", tostring(state.collected or 0), tostring(state.bulkTotal or state.total or 0))
-    elseif state.kind == "page" or state.kind == "full" then
+    elseif state.kind == "page" or state.kind == "full" or state.kind == "category" then
         if state.pages and state.pages > 0 then
             progress = string.format("Page %d / %d", state.page or 0, state.pages)
         elseif state.kind == "full" then

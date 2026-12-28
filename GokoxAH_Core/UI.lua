@@ -5,7 +5,7 @@
 GokoxAH = GokoxAH or {}
 local AH = GokoxAH
 
-local VERSION = AH.VERSION or "2.2.0"
+local VERSION = AH.VERSION or "2.2.1"
 local DEFAULT_W, DEFAULT_H = 980, 620
 local MIN_W, MIN_H = 820, 480
 local MAX_W, MAX_H = 1280, 860
@@ -245,6 +245,9 @@ function AH.OnScanProgress(pct, text, state)
     if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus and state and state.running then
         AH.ui.sell.scanStatus:SetText(text or "")
     end
+    if AH.ui and AH.ui.invest and AH.ui.invest.vendorScanStatus and state and state.running and state.kind == "category" then
+        AH.ui.invest.vendorScanStatus:SetText(text or "")
+    end
 end
 
 function AH.OnScanComplete(ok, err)
@@ -258,6 +261,13 @@ function AH.OnScanComplete(ok, err)
     if mainFrame and mainFrame.stopBtn then mainFrame.stopBtn:Hide() end
     if AH.ui and AH.ui.sell and AH.ui.sell.scanStatus then
         AH.ui.sell.scanStatus:SetText("")
+    end
+    if AH.ui and AH.ui.invest and AH.ui.invest.vendorScanStatus then
+        if ok then
+            AH.ui.invest.vendorScanStatus:SetText("Vendor scan complete")
+        else
+            AH.ui.invest.vendorScanStatus:SetText("Vendor scan stopped")
+        end
     end
     if currentTab == "sell" and AH.SellTab_Refresh then AH.SellTab_Refresh() end
     if currentTab == "buy" and AH.BuyTab_Refresh then AH.BuyTab_Refresh() end
@@ -299,7 +309,7 @@ local function CreateMainFrame()
 
     local title = header:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("LEFT", 10, 0)
-    title:SetText("Gokox AH v2.2.0")
+    title:SetText("Gokox AH v2.2.1")
     title:SetTextColor(0.78, 0.86, 1.0)
 
     local ver = header:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")

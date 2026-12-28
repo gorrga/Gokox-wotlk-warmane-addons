@@ -100,6 +100,9 @@ function AH.ApplyItemSnapshot(item, snapshot)
     if snapshot.name and snapshot.name ~= "" then
         item.name = snapshot.name
     end
+    if snapshot.itemClass and snapshot.itemClass ~= "" then
+        item.itemClass = snapshot.itemClass
+    end
     return item
 end
 
@@ -317,7 +320,12 @@ function AH.DetectInvestOpportunities(items, options)
                 }
             end
             local vendor = rec.vendorPrice
-            if vendor and vendor > 0 and current < vendor then
+            local itemClass = rec.itemClass
+            if (not itemClass or itemClass == "") and GetItemInfo then
+                itemClass = select(6, GetItemInfo(tonumber(id) or rec.name or id))
+            end
+            local gear = itemClass == "Weapon" or itemClass == "Armor"
+            if vendor and vendor > 0 and current < vendor and not gear then
                 vendorFlips[#vendorFlips + 1] = {
                     id = tonumber(id) or id,
                     name = rec.name,

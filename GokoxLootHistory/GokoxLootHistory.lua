@@ -1,13 +1,15 @@
 --[[
-  Gokox Loot History 2.2  –  WoW 3.3.5a (WotLK / Warmane)
-  Records epic and legendary loot while in a party or raid.
+  Gokox Loot History 2.3  –  WoW 3.3.5a (WotLK / Warmane)
+  Records epic and legendary loot while in a party, raid, or raid instance.
   Uses GBT_BIS from GokoxBiSTracker when that addon is loaded.
+  Each won item is written into SavedVariables immediately.
   History is kept in SavedVariables and stays viewable after leaving the group.
   Slash: /glh   or   /gokoxloot
 ]]
 
 local ADDON = "GokoxLootHistory"
-local VERSION = "2.2"
+local VERSION = "2.3"
+local DB_VERSION = 23
 local FILTER_ALL = "ALL"
 local db
 local isActive = false
@@ -18,6 +20,11 @@ local lastBossZone = nil
 local BOSS_STICKY_SEC = 10 * 60
 local debugMode = false
 local playerClassCache = {}
+local recentLoot = {}
+local LOOT_DEDUP_SEC = 4
+local pendingQuality = {}
+local pendingQualityElapsed = 0
+local identityRetry = { pending = false, elapsed = 0, tries = 0 }
 
 local mainFrame, lootList, charDrop, raidDrop
 local selectedRaidId, selectedLootIdx
@@ -26,6 +33,8 @@ local StampSessionOwner, DisplayZone, RememberPlayerProfile
 local SessionOwner, EnsureCharacterFilter, RaidMatchesCharacter, EntryVisible
 local RaidDropCount
 local CurrentBossName
+local PersistSaved, GetInstanceState, InRaidInstance, IdentityReady, RealPlayerName
+local CheckTrackState, PrintDebugState, MigrateDB, CharKey, OwnerMatchesPlayer
 local statusFilter = "all" -- all | bisalt | bis
 local minimapBtn
 
@@ -93,8 +102,158 @@ local function GetZone()
     return zone
 end
 
+local function GetSubZone()
+    local zone = (GetZoneText and GetZoneText()) or ""
+    if zone == "" then return GetZone() end
+    return zone
+end
+
 local function IsPlaceholderZone(zone)
     return (not zone) or zone == "" or zone == "Unknown" or CITY_ZONES[zone] == true
+end
+
+-- English + common Warmane zone labels. GetInstanceInfo / IsInInstance are preferred.
+local RAID_ZONE_NAMES = {
+    ["Naxxramas"] = true,
+    ["Icecrown Citadel"] = true,
+    ["The Obsidian Sanctum"] = true,
+    ["The Eye of Eternity"] = true,
+    ["Ulduar"] = true,
+    ["Trial of the Crusader"] = true,
+    ["Trial of the Grand Crusader"] = true,
+    ["Onyxia's Lair"] = true,
+    ["Vault of Archavon"] = true,
+    ["The Ruby Sanctum"] = true,
+    ["Zul'Gurub"] = true,
+    ["Zul'Aman"] = true,
+    ["Karazhan"] = true,
+    ["Gruul's Lair"] = true,
+    ["Magtheridon's Lair"] = true,
+    ["Serpentshrine Cavern"] = true,
+    ["Tempest Keep"] = true,
+    ["The Battle for Mount Hyjal"] = true,
+    ["Hyjal Summit"] = true,
+    ["Black Temple"] = true,
+    ["Sunwell Plateau"] = true,
+}
+
+-- ICC wings / Frozen Throne: GetRealZoneText is usually "Icecrown Citadel",
+-- but GetZoneText can return the wing while zoning.
+local RAID_SUBZONE_NAMES = {
+    ["The Lower Spire"] = true,
+    ["The Plagueworks"] = true,
+    ["The Crimson Hall"] = true,
+    ["Frostwing Halls"] = true,
+    ["The Frozen Throne"] = true,
+    ["Sindragosa's Fall"] = true,
+    ["The Frost Queen's Lair"] = true,
+    ["The Sanctum of Blood"] = true,
+    ["The Fleshwerks"] = true,
+    ["Oratory of the Damned"] = true,
+    ["Deathbringer's Rise"] = true,
+    ["The Lab"] = true,
+    ["The Spire"] = true,
+    ["The Upper Reaches"] = true,
+    ["Putricide's Laboratory of Alchemical Horrors and Fun"] = true,
+}
+
+local function ZoneLooksLikeRaid(zone)
+    if not zone or zone == "" then return false end
+    if RAID_ZONE_NAMES[zone] or RAID_SUBZONE_NAMES[zone] then return true end
+    if zone:find("Icecrown Citadel", 1, true) then return true end
+    if zone:find("Naxxramas", 1, true) then return true end
+    return false
+end
+
+local function GetInstanceState_impl()
+    local inInst, instType = false, "none"
+    if IsInInstance then
+        local a, b = IsInInstance()
+        if a then inInst = true end
+        if type(b) == "string" and b ~= "" then instType = b end
+    end
+
+    local name, infoType, diffIndex, diffName, maxPlayers, dynDiff, isDynamic, mapId
+    if GetInstanceInfo then
+        name, infoType, diffIndex, diffName, maxPlayers, dynDiff, isDynamic, mapId = GetInstanceInfo()
+    end
+    if type(infoType) == "string" and infoType ~= "" and infoType ~= "none" then
+        instType = infoType
+        inInst = true
+    end
+
+    local zone = GetZone()
+    local sub = GetSubZone()
+    if (not name or name == "") then
+        if ZoneLooksLikeRaid(zone) then
+            name = zone
+        elseif ZoneLooksLikeRaid(sub) then
+            name = sub
+        else
+            name = zone
+        end
+    end
+
+    local diffCode = GetInstanceDifficulty and GetInstanceDifficulty() or nil
+    local raidLike = (instType == "raid")
+        or ZoneLooksLikeRaid(zone)
+        or ZoneLooksLikeRaid(sub)
+        or ZoneLooksLikeRaid(name)
+
+    return {
+        inInstance = inInst and true or false,
+        instanceType = instType or "none",
+        name = name or zone or "Unknown",
+        zone = zone,
+        subZone = sub,
+        difficultyIndex = tonumber(diffIndex) or 0,
+        difficultyName = diffName or "",
+        difficultyCode = tonumber(diffCode) or 0,
+        maxPlayers = tonumber(maxPlayers) or 0,
+        dynamicDifficulty = dynDiff,
+        isDynamic = isDynamic and true or false,
+        mapId = tonumber(mapId) or 0,
+        raidLike = raidLike and true or false,
+    }
+end
+
+GetInstanceState = GetInstanceState_impl
+
+local function InRaidInstance_impl()
+    local st = GetInstanceState()
+    if st.instanceType == "raid" then return true end
+    if st.raidLike and (st.inInstance or ZoneLooksLikeRaid(st.zone) or ZoneLooksLikeRaid(st.subZone)) then
+        return true
+    end
+    return false
+end
+
+InRaidInstance = InRaidInstance_impl
+
+local function DifficultyLabel()
+    local st = GetInstanceState()
+    -- 3.3.5a GetInstanceDifficulty() in raids: 1=10N, 2=25N, 3=10H, 4=25H
+    local code = st.difficultyCode
+    if InRaidInstance() then
+        if code == 1 then return "10N" end
+        if code == 2 then return "25N" end
+        if code == 3 then return "10H" end
+        if code == 4 then return "25H" end
+    end
+    -- GetInstanceInfo on 3.3.5: non-dynamic raids use 1=10 / 2=25.
+    -- ICC is dynamic: difficultyIndex 1/2 is 10/25, dynamicDifficulty 0/1 is N/H.
+    local idx = st.difficultyIndex
+    local heroic = (st.dynamicDifficulty == 1) or (st.difficultyName and st.difficultyName:find("Heroic"))
+    if idx == 1 or idx == 3 or st.maxPlayers == 10 then
+        return heroic and "10H" or "10N"
+    end
+    if idx == 2 or idx == 4 or st.maxPlayers == 25 then
+        return heroic and "25H" or "25N"
+    end
+    if st.difficultyName and st.difficultyName ~= "" then
+        return st.difficultyName
+    end
+    return ""
 end
 
 local function InRealInstance()
@@ -102,30 +261,99 @@ local function InRealInstance()
         local inside = IsInInstance()
         if inside then return true end
     end
+    if InRaidInstance() then return true end
     return not IsPlaceholderZone(GetZone())
 end
 
+local function RealPlayerName_impl()
+    if not UnitName then return nil end
+    local name = UnitName("player")
+    if not name or name == "" or name == "Unknown" or name == UNKNOWNOBJECT then
+        return nil
+    end
+    return name
+end
+
+RealPlayerName = RealPlayerName_impl
+
+local function IdentityReady_impl()
+    return RealPlayerName() ~= nil
+end
+
+IdentityReady = IdentityReady_impl
+
 local function PlayerName()
-    return (UnitName and UnitName("player")) or "Unknown"
+    return RealPlayerName() or "Unknown"
 end
 
 local function RealmName()
-    return (GetRealmName and GetRealmName()) or ""
+    local realm = (GetRealmName and GetRealmName()) or ""
+    return Trim(realm)
+end
+
+local function NormalizeRealm(realm)
+    realm = Trim(realm or "")
+    if realm == "" then return "" end
+    return realm
 end
 
 local function NormalizeCharName(name)
     if not name or name == "" then return nil end
-    name = tostring(name)
+    name = Trim(tostring(name))
+    if name == "" or name == "Unknown" then return nil end
     local bare = name:match("^([^%-]+)")
     return bare or name
 end
 
-local function CharKey(name)
-    name = NormalizeCharName(name or PlayerName()) or "Unknown"
+local function CharKey_impl(name)
+    name = NormalizeCharName(name or RealPlayerName())
+    if not name then return nil end
     local realm = RealmName()
     if realm ~= "" then return name .. "-" .. realm end
     return name
 end
+
+CharKey = CharKey_impl
+
+local function CharKeyAliases(name)
+    local aliases, seen = {}, {}
+    local function add(key)
+        if key and key ~= "" and not seen[key] then
+            seen[key] = true
+            table.insert(aliases, key)
+        end
+    end
+    local bare = NormalizeCharName(name or RealPlayerName())
+    local realm = RealmName()
+    local primary = CharKey(bare)
+    add(primary)
+    if bare then
+        add(bare)
+        if realm ~= "" then
+            add(bare .. "-" .. realm)
+            add(bare .. " - " .. realm)
+            add(bare .. "-" .. realm:gsub("%s+", ""))
+            add("Unknown-" .. realm)
+        end
+        add("Unknown")
+    end
+    return aliases
+end
+
+local function PersistSaved_impl()
+    -- db is the live SavedVariables table. Writing here means /reload and logout
+    -- keep every item already won. WoW 3.3.5a has no API to flush SV to disk
+    -- mid-session; a hard client crash can still lose the file if the client
+    -- never wrote it. Already-won items never wait on raid end / zone-out.
+    if not db then return end
+    GokoxLootHistoryDB = db
+    db.version = DB_VERSION
+    db.saveSeq = (tonumber(db.saveSeq) or 0) + 1
+    db.lastSaveAt = NowStamp()
+    db.lastSaveReason = db.lastSaveReason or "update"
+end
+
+PersistSaved = PersistSaved_impl
 
 -- ============================================================
 -- Item links, quality, icons
@@ -257,6 +485,9 @@ end
 local function GlobalPattern(fmt)
     if not fmt or fmt == "" then return nil end
     local pat = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+    -- 3.3.5a uses %s / %d. Also accept %1$s style if a client ever sends it.
+    pat = pat:gsub("%%%d+%$s", "(.+)")
+    pat = pat:gsub("%%%d+%$d", "%%d+")
     pat = pat:gsub("%%s", "(.+)")
     pat = pat:gsub("%%d", "%%d+")
     return "^" .. pat .. "$"
@@ -265,7 +496,23 @@ end
 local function MatchGlobal(msg, fmt)
     local pat = GlobalPattern(fmt)
     if not pat then return nil end
-    return msg:match(pat)
+    local a, b, c = msg:match(pat)
+    if a then return a, b, c end
+    -- Some 3.3.5 / Warmane builds omit the trailing period that GlobalStrings list.
+    if fmt:sub(-1) == "." then
+        local loose = GlobalPattern(fmt:sub(1, -2))
+        if loose then
+            a, b, c = msg:match(loose)
+            if a then return a, b, c end
+        end
+    else
+        local dotted = GlobalPattern(fmt .. ".")
+        if dotted then
+            a, b, c = msg:match(dotted)
+            if a then return a, b, c end
+        end
+    end
+    return nil
 end
 
 local function StripWinner(name)
@@ -296,12 +543,17 @@ local function ParseLootMessage(msg)
         or MatchGlobal(msg, LOOT_ITEM_PUSHED_SELF)
         or MatchGlobal(msg, LOOT_ITEM_PUSHED_SELF_MULTIPLE)
         or MatchGlobal(msg, LOOT_ITEM_CREATED_SELF)
+        or MatchGlobal(msg, LOOT_ITEM_CREATED_SELF_MULTIPLE)
+        or MatchGlobal(msg, LOOT_ROLL_YOU_WON)
+        or MatchGlobal(msg, LOOT_ROLL_YOU_WON_NO_SPAM_NEED)
+        or MatchGlobal(msg, LOOT_ROLL_YOU_WON_NO_SPAM_GREED)
+        or MatchGlobal(msg, LOOT_ROLL_YOU_WON_NO_SPAM_DE)
         or msg:find("^You receive loot:")
         or msg:find("^You receive item:")
         or msg:find("^You won:")
         or msg:find("^You create:")
     then
-        winner = PlayerName()
+        winner = RealPlayerName() or PlayerName()
     end
 
     if not winner then
@@ -310,36 +562,45 @@ local function ParseLootMessage(msg)
             or MatchGlobal(msg, LOOT_ITEM_PUSHED_MULTIPLE)
             or MatchGlobal(msg, LOOT_ITEM_PUSHED)
             or MatchGlobal(msg, LOOT_ROLL_WON)
-            or MatchGlobal(msg, LOOT_ROLL_YOU_WON)
+            or MatchGlobal(msg, CREATED_ITEM_MULTIPLE)
+            or MatchGlobal(msg, CREATED_ITEM)
+    end
+    if not winner then
+        -- No-spam roll lines: "%s won: %s |cff818181(Need - %d)|r"
+        winner = msg:match("^(.+) won:%s+.+$")
+        if winner and (winner:find("|Hitem:") or winner == "You") then
+            winner = RealPlayerName() or PlayerName()
+        end
     end
 
     -- Fallbacks for Warmane / custom servers and missing globals
     if not winner then
         local a, b
         a, b = msg:match("^You receive loot:%s*(.+)$")
-        if a then winner = PlayerName() end
+        if a then winner = RealPlayerName() or PlayerName() end
         if not winner then
             a, b = msg:match("^You receive item:%s*(.+)$")
-            if a then winner = PlayerName() end
+            if a then winner = RealPlayerName() or PlayerName() end
         end
         if not winner then
             a, b = msg:match("^You won:%s*(.+)$")
-            if a then winner = PlayerName() end
+            if a then winner = RealPlayerName() or PlayerName() end
         end
         if not winner then
             winner = msg:match("^(.+) receives loot:")
                 or msg:match("^(.+) receives item:")
                 or msg:match("^(.+) won:")
+                or msg:match("^(.+) creates:")
         end
     end
 
     if winner == true then
-        winner = PlayerName()
+        winner = RealPlayerName() or PlayerName()
     end
     if type(winner) ~= "string" or winner == "" then
         -- LOOT_ROLL_YOU_WON match returns the link, not a name
         if msg:find("^You won:") then
-            winner = PlayerName()
+            winner = RealPlayerName() or PlayerName()
         else
             Debug("could not parse winner from: " .. msg)
             return nil, nil
@@ -348,7 +609,7 @@ local function ParseLootMessage(msg)
 
     -- If a global pattern captured the item link as "winner", treat as self.
     if winner:find("|Hitem:") or winner:find("^You ") then
-        winner = PlayerName()
+        winner = RealPlayerName() or PlayerName()
     end
 
     winner = StripWinner(winner)
@@ -598,6 +859,59 @@ end
 -- ============================================================
 -- SavedVariables
 -- ============================================================
+local function RaidFingerprint(raid)
+    if not raid then return nil end
+    local lootN = raid.loot and #raid.loot or 0
+    local first = raid.loot and raid.loot[1]
+    local firstId = first and (first.id or first.link) or ""
+    return tostring(raid.started or raid.date or "") .. "|" .. tostring(raid.zone or "") .. "|" .. tostring(lootN) .. "|" .. tostring(firstId)
+end
+
+local function MergeRaidTable(src)
+    if not db or type(src) ~= "table" then return end
+    db.raids = db.raids or {}
+    local seen = {}
+    for _, existing in pairs(db.raids) do
+        if type(existing) == "table" then
+            seen[RaidFingerprint(existing)] = true
+            if existing.id then seen["id:" .. tostring(existing.id)] = true end
+        end
+    end
+    for k, r in pairs(src) do
+        if type(r) == "table" and (r.loot or r.zone or r.date or r.id) then
+            local id = tonumber(r.id) or tonumber(k)
+            local fp = RaidFingerprint(r)
+            if id and db.raids[id] then
+                -- Keep the stored raid; append any loot rows the copy still has.
+                local dest = db.raids[id]
+                dest.loot = dest.loot or {}
+                local have = {}
+                for _, e in ipairs(dest.loot) do
+                    have[tostring(e.stamp or "") .. "|" .. tostring(e.id or "") .. "|" .. tostring(e.winner or "")] = true
+                end
+                for _, e in ipairs(r.loot or {}) do
+                    local ek = tostring(e.stamp or "") .. "|" .. tostring(e.id or "") .. "|" .. tostring(e.winner or "")
+                    if not have[ek] then
+                        table.insert(dest.loot, e)
+                        have[ek] = true
+                    end
+                end
+            elseif not seen[fp] and not (id and seen["id:" .. tostring(id)]) then
+                if not id then
+                    db.nextRaidId = db.nextRaidId or 1
+                    id = db.nextRaidId
+                    db.nextRaidId = id + 1
+                end
+                r.id = id
+                r.loot = r.loot or {}
+                db.raids[id] = r
+                seen[fp] = true
+                seen["id:" .. tostring(id)] = true
+            end
+        end
+    end
+end
+
 local function NormalizeRaids()
     if not db or not db.raids then return end
     local normalized = {}
@@ -608,7 +922,7 @@ local function NormalizeRaids()
             if id then
                 r.id = id
                 r.loot = r.loot or {}
-                local owner = r.owner or r.character or r.recordedBy or r.toon or r.playerKey
+                local owner = r.owner or r.character or r.recordedBy or r.toon or r.playerKey or r.char or r.player
                 if owner and owner ~= "" and owner ~= "Unknown" then
                     -- Keep the saved owner. Never rewrite it to whoever is logged in now.
                     r.owner = NormalizeCharName(owner)
@@ -623,6 +937,7 @@ local function NormalizeRaids()
                     r.toon = nil
                     r.playerKey = nil
                 end
+                if r.realm then r.realm = NormalizeRealm(r.realm) end
                 DisplayZone(r)
                 normalized[id] = r
                 if id > maxId then maxId = id end
@@ -634,6 +949,89 @@ local function NormalizeRaids()
         db.nextRaidId = maxId + 1
     end
 end
+
+local function LookupMappedId(map)
+    if not db or type(map) ~= "table" then return nil end
+    local aliases = CharKeyAliases()
+    for _, key in ipairs(aliases) do
+        local id = tonumber(map[key])
+        if id then return id, key end
+    end
+    return nil
+end
+
+local function RekeyCharMap(map)
+    if type(map) ~= "table" then return {} end
+    local key = CharKey()
+    if not key then return map end
+    local id = LookupMappedId(map)
+    if id and map[key] == nil then
+        map[key] = id
+    end
+    return map
+end
+
+local function MigrateDB_impl()
+    if not db then return end
+    db.raids = db.raids or {}
+
+    -- Older / alternate layouts: keep every raid we can find.
+    if type(db.history) == "table" then MergeRaidTable(db.history) end
+    if type(db.sessions) == "table" then MergeRaidTable(db.sessions) end
+    if type(db.byChar) == "table" then
+        for _, bucket in pairs(db.byChar) do
+            if type(bucket) == "table" then
+                MergeRaidTable(bucket.raids or bucket)
+            end
+        end
+    end
+    if type(db.characters) == "table" then
+        for charName, profile in pairs(db.characters) do
+            if type(profile) == "table" and type(profile.raids) == "table" then
+                MergeRaidTable(profile.raids)
+                -- If those nested raids had no owner, tag them with the profile name.
+                local owner = NormalizeCharName(charName)
+                if owner then
+                    for _, r in pairs(db.raids) do
+                        if type(r) == "table" and not SessionOwner(r) then
+                            -- Only stamp nested copies that still lack an owner and match this profile's raids.
+                            for _, nested in pairs(profile.raids) do
+                                if nested == r or (type(nested) == "table" and nested.id and nested.id == r.id) then
+                                    StampSessionOwner(r, owner)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        -- Profiles stored as "Name-Realm" should also be readable as "Name".
+        for charName, profile in pairs(db.characters) do
+            local bare = NormalizeCharName(charName)
+            if bare and bare ~= charName and db.characters[bare] == nil then
+                db.characters[bare] = profile
+            end
+        end
+        if db.characters["Unknown"] and IdentityReady() then
+            local me = RealPlayerName()
+            if me and not db.characters[me] then
+                db.characters[me] = db.characters["Unknown"]
+            end
+        end
+    end
+
+    NormalizeRaids()
+
+    db.activeSessionByChar = RekeyCharMap(db.activeSessionByChar or {})
+    db.lastLeftAtByChar = RekeyCharMap(db.lastLeftAtByChar or {})
+    if db.options then
+        db.options.characterFilterByChar = RekeyCharMap(db.options.characterFilterByChar or {})
+    end
+
+    db.version = DB_VERSION
+end
+
+MigrateDB = MigrateDB_impl
 
 local function InitDB()
     if not GokoxLootHistoryDB then
@@ -657,28 +1055,33 @@ local function InitDB()
     if not db.activeSessionByChar then db.activeSessionByChar = {} end
     if not db.lastLeftAtByChar then db.lastLeftAtByChar = {} end
     if not db.options.characterFilterByChar then db.options.characterFilterByChar = {} end
-    NormalizeRaids()
+    MigrateDB()
     RememberPlayerProfile(nil)
     if LoadColWidths then LoadColWidths() end
     -- A single global currentRaidId leaks across alts. Keep only this character's session.
     local key = CharKey()
-    local id = tonumber(db.activeSessionByChar[key])
+    local id = key and tonumber(db.activeSessionByChar[key]) or nil
+    if (not id) then
+        id = LookupMappedId(db.activeSessionByChar)
+    end
     if (not id) and db.currentRaidId then
         local legacyId = tonumber(db.currentRaidId)
         local legacy = legacyId and db.raids[legacyId]
-        if legacy and SessionOwner(legacy) and NormalizeCharName(SessionOwner(legacy)) == NormalizeCharName(PlayerName()) then
+        if legacy and SessionOwner(legacy) and NormalizeCharName(SessionOwner(legacy)) == NormalizeCharName(RealPlayerName() or "") then
             id = legacyId
-            db.activeSessionByChar[key] = id
+            if key then db.activeSessionByChar[key] = id end
         end
     end
-    if id and db.raids[id] and SessionOwner(db.raids[id]) and NormalizeCharName(SessionOwner(db.raids[id])) == NormalizeCharName(PlayerName()) then
+    if id and db.raids[id] and SessionOwner(db.raids[id]) and NormalizeCharName(SessionOwner(db.raids[id])) == NormalizeCharName(RealPlayerName() or "") then
         db.currentRaidId = id
-        db.activeSessionByChar[key] = id
+        if key then db.activeSessionByChar[key] = id end
     else
         db.currentRaidId = nil
     end
     currentRaidId = nil
     characterFilter = nil
+    db.lastSaveReason = "init"
+    PersistSaved()
 end
 
 local function LatestRaidId()
@@ -707,17 +1110,22 @@ function SessionOwner(raid)
     return NormalizeCharName(owner)
 end
 
-local function OwnerMatchesPlayer(raid, name)
+local function OwnerMatchesPlayer_impl(raid, name)
     local owner = SessionOwner(raid)
     if not owner then return false end
-    if owner ~= NormalizeCharName(name or PlayerName()) then return false end
-    local savedRealm = raid.realm
+    if owner ~= NormalizeCharName(name or RealPlayerName() or PlayerName()) then return false end
+    local savedRealm = NormalizeRealm(raid.realm)
     local realm = RealmName()
-    if savedRealm and savedRealm ~= "" and realm ~= "" and savedRealm ~= realm then
-        return false
+    if savedRealm ~= "" and realm ~= "" and savedRealm ~= realm then
+        -- Treat "Icecrown" and "Icecrown " as the same realm; already trimmed.
+        if savedRealm:gsub("%s+", "") ~= realm:gsub("%s+", "") then
+            return false
+        end
     end
     return true
 end
+
+OwnerMatchesPlayer = OwnerMatchesPlayer_impl
 
 function StampSessionOwner(raid, name)
     if not raid then return end
@@ -739,9 +1147,10 @@ end
 
 function RememberPlayerProfile(raid)
     if not db then return end
-    local name = PlayerName()
-    local class = GetCurrentClass()
-    local spec = GetAutoSpec()
+    local name = RealPlayerName()
+    if not name then return end
+    local class = GetCurrentClass and GetCurrentClass() or nil
+    local spec = GetAutoSpec and GetAutoSpec() or nil
     if (not spec or spec == "") and db.options then
         spec = db.options.lastAutoSpec
     end
@@ -794,7 +1203,8 @@ function EnsureCharacterFilter()
         end
         return
     end
-    local saved = db and db.options and db.options.characterFilterByChar and db.options.characterFilterByChar[CharKey()]
+    local key = CharKey()
+    local saved = key and db and db.options and db.options.characterFilterByChar and db.options.characterFilterByChar[key]
     if saved then
         characterFilter = saved
         if characterFilter ~= FILTER_ALL and not IsPlayedCharacter(characterFilter) then
@@ -812,7 +1222,10 @@ local function SetCharacterFilter(value)
     end
     if db and db.options then
         db.options.characterFilterByChar = db.options.characterFilterByChar or {}
-        db.options.characterFilterByChar[CharKey()] = characterFilter
+        local key = CharKey()
+        if key then
+            db.options.characterFilterByChar[key] = characterFilter
+        end
     end
 end
 
@@ -1088,9 +1501,13 @@ local SESSION_RESUME_SEC = 6 * 60 * 60
 local function ActiveSessionId()
     if not db then return nil end
     db.activeSessionByChar = db.activeSessionByChar or {}
-    local id = tonumber(db.activeSessionByChar[CharKey()])
+    local key = CharKey()
+    local id = key and tonumber(db.activeSessionByChar[key]) or nil
+    if not id then
+        id = LookupMappedId(db.activeSessionByChar)
+    end
     local raid = id and db.raids[id]
-    if raid and OwnerMatchesPlayer(raid, PlayerName()) then
+    if raid and OwnerMatchesPlayer(raid, RealPlayerName() or PlayerName()) then
         return id
     end
     return nil
@@ -1099,32 +1516,59 @@ end
 local function SetActiveSession(id)
     if not db then return end
     db.activeSessionByChar = db.activeSessionByChar or {}
-    db.activeSessionByChar[CharKey()] = id
+    local key = CharKey()
+    if key then
+        db.activeSessionByChar[key] = id
+    end
     db.currentRaidId = id
+    db.lastSaveReason = "session"
+    PersistSaved()
+end
+
+local function SessionZoneName()
+    local st = GetInstanceState()
+    if st.raidLike and st.name and st.name ~= "" and not IsPlaceholderZone(st.name) then
+        return st.name
+    end
+    return GetZone()
 end
 
 local function StartRaidSession()
+    if not IdentityReady() then
+        identityRetry.pending = true
+        Debug("deferring session start until player name is available")
+        return nil
+    end
     local id = db.nextRaidId or 1
     db.nextRaidId = id + 1
     currentRaidId = id
+    local st = GetInstanceState()
+    -- Write the raid record into SavedVariables immediately, before any loot.
     db.raids[id] = {
-        id      = id,
-        date    = NowString(),
-        started = NowStamp(),
-        zone    = GetZone(),
-        size    = GroupSize(),
-        loot    = {},
+        id         = id,
+        date       = NowString(),
+        started    = NowStamp(),
+        zone       = SessionZoneName(),
+        size       = GroupSize(),
+        loot       = {},
+        difficulty = DifficultyLabel(),
+        instance   = st.name,
+        mapId      = st.mapId,
+        saved      = true,
     }
-    StampSessionOwner(db.raids[id], PlayerName())
+    StampSessionOwner(db.raids[id], RealPlayerName())
     RememberPlayerProfile(db.raids[id])
     UpgradeSessionZone(db.raids[id])
     SetActiveSession(id)
+    db.lastSaveReason = "session-start"
+    PersistSaved()
     Print("New raid session #" .. id .. " started in " .. db.raids[id].zone)
+    return id
 end
 
 local function ResumeSession(id)
     local r = id and db.raids[id]
-    if not r or not OwnerMatchesPlayer(r, PlayerName()) then
+    if not r or not OwnerMatchesPlayer(r, RealPlayerName() or PlayerName()) then
         return false
     end
     currentRaidId = id
@@ -1132,6 +1576,11 @@ local function ResumeSession(id)
     RememberPlayerProfile(r)
     UpgradeSessionZone(r)
     r.size = GroupSize()
+    local label = DifficultyLabel()
+    if label ~= "" then r.difficulty = label end
+    r.saved = true
+    db.lastSaveReason = "session-resume"
+    PersistSaved()
     Debug("Resumed raid session #" .. id)
     return true
 end
@@ -1140,7 +1589,22 @@ local function CanResumeSession()
     local id = ActiveSessionId()
     if not id then return false end
     local r = db.raids[id]
-    if not OwnerMatchesPlayer(r, PlayerName()) then return false end
+    if not OwnerMatchesPlayer(r, RealPlayerName() or PlayerName()) then return false end
+    -- /reload or login inside the same raid instance must resume, even if the
+    -- zone label is a wing name (Frozen Throne) rather than Icecrown Citadel.
+    if InRaidInstance() then
+        local st = GetInstanceState()
+        if r.zone and (r.zone == st.zone or r.zone == st.name or r.instance == st.name) then
+            return true
+        end
+        if r.instance and st.name and r.instance == st.name then
+            return true
+        end
+        local startedInRaid = r.started or 0
+        if startedInRaid > 0 and NowStamp() - startedInRaid <= SESSION_RESUME_SEC then
+            return true
+        end
+    end
     local zone = GetZone()
     if r.zone and zone and r.zone == zone then
         return true
@@ -1149,7 +1613,11 @@ local function CanResumeSession()
     if started > 0 and NowStamp() - started <= SESSION_RESUME_SEC then
         return true
     end
-    local leftAt = db.lastLeftAtByChar and db.lastLeftAtByChar[CharKey()]
+    local key = CharKey()
+    local leftAt = key and db.lastLeftAtByChar and db.lastLeftAtByChar[key]
+    if not leftAt then
+        leftAt = LookupMappedId(db.lastLeftAtByChar or {})
+    end
     if leftAt and NowStamp() - leftAt <= 30 * 60 then
         return true
     end
@@ -1157,35 +1625,61 @@ local function CanResumeSession()
 end
 
 local function EnsureSession()
-    if currentRaidId and db.raids[currentRaidId] and OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName()) then
+    if not db then InitDB() end
+    if currentRaidId and db.raids[currentRaidId] and OwnerMatchesPlayer(db.raids[currentRaidId], RealPlayerName() or PlayerName()) then
         local r = db.raids[currentRaidId]
         RememberPlayerProfile(r)
         UpgradeSessionZone(r)
         r.size = GroupSize()
-        return
+        return currentRaidId
     end
     currentRaidId = nil
     if CanResumeSession() then
         ResumeSession(ActiveSessionId())
-        return
+        return currentRaidId
     end
-    StartRaidSession()
+    return StartRaidSession()
 end
 
 local function EndRaidSession()
     db.lastLeftAtByChar = db.lastLeftAtByChar or {}
-    db.lastLeftAtByChar[CharKey()] = NowStamp()
+    local key = CharKey()
+    if key then
+        db.lastLeftAtByChar[key] = NowStamp()
+    end
     -- Keep this character's active session so a reload / rejoin can resume.
+    -- Loot already written to SavedVariables stays put.
+    if currentRaidId and db.raids[currentRaidId] then
+        SetActiveSession(currentRaidId)
+    end
     currentRaidId = nil
+    db.lastSaveReason = "session-pause"
+    PersistSaved()
 end
 
 -- ============================================================
 -- Loot capture
 -- ============================================================
+local function LootDedupKey(winner, itemId)
+    return tostring(winner or "") .. "|" .. tostring(itemId or "")
+end
+
+local function RecentlyRecorded(winner, itemId)
+    local key = LootDedupKey(winner, itemId)
+    local prev = recentLoot[key]
+    local now = NowStamp()
+    if prev and (now - prev) <= LOOT_DEDUP_SEC then
+        return true
+    end
+    recentLoot[key] = now
+    return false
+end
+
 local function AddLootEntry(winner, itemLink, itemId, quality, isTest)
     EnsureSession()
-    local r = db.raids[currentRaidId]
+    local r = currentRaidId and db.raids[currentRaidId]
     if not r then return nil end
+    r.loot = r.loot or {}
 
     RefreshClassCache()
     local class = playerClassCache[winner]
@@ -1193,6 +1687,7 @@ local function AddLootEntry(winner, itemLink, itemId, quality, isTest)
         class = GetCurrentClass()
     end
 
+    local st = GetInstanceState()
     local entry = {
         time    = NowString(),
         stamp   = NowStamp(),
@@ -1201,12 +1696,19 @@ local function AddLootEntry(winner, itemLink, itemId, quality, isTest)
         link    = itemLink,
         id      = itemId,
         quality = quality,
-        zone    = GetZone(),
+        zone    = SessionZoneName(),
         boss    = CurrentBossName() or "Unknown",
         test    = isTest and true or nil,
+        saved   = true,
     }
+    -- HARD REQUIREMENT: write the won item into SavedVariables immediately.
+    -- Do not buffer until raid end, zone-out, or logout.
     table.insert(r.loot, entry)
+    r.lastLootAt = entry.stamp
+    r.saved = true
     UpgradeSessionZone(r)
+    db.lastSaveReason = "loot"
+    PersistSaved()
 
     local who = GetWhoNeeds(itemId)
     local bisCount, altCount = 0, 0
@@ -1219,6 +1721,7 @@ local function AddLootEntry(winner, itemLink, itemId, quality, isTest)
         extra = string.format("  |cff00ff00BiS:%d|r  |cff66bbffALT:%d|r", bisCount, altCount)
     end
     Print(string.format("%s → %s%s", winner, itemLink or ("item:" .. tostring(itemId)), extra))
+    Debug("saved loot immediately to SavedVariables seq=" .. tostring(db.saveSeq) .. " raid=#" .. tostring(r.id) .. " items=" .. tostring(#r.loot) .. " inst=" .. tostring(st.name))
     return entry
 end
 
@@ -1228,13 +1731,48 @@ local function ShouldTrackNow()
     end
     -- Live group check: do not depend solely on the isActive flag, which can
     -- lag behind roster events on login / reload.
-    return InGroup() or isActive
+    -- Also record while inside a raid instance even if the roster API is late.
+    return InGroup() or InRaidInstance() or isActive
+end
+
+local function QueueQualityRetry(msg, winner, link, itemId)
+    CacheItemLink(link)
+    table.insert(pendingQuality, {
+        msg = msg,
+        winner = winner,
+        link = link,
+        itemId = itemId,
+        tries = 0,
+    })
+end
+
+local function RetryPendingQuality()
+    if #pendingQuality == 0 then return end
+    local keep = {}
+    for _, pending in ipairs(pendingQuality) do
+        pending.tries = (pending.tries or 0) + 1
+        CacheItemLink(pending.link)
+        local ok, quality = IsRecordableQuality(pending.link, pending.itemId)
+        if ok then
+            if not IsCurrencyItem(pending.itemId, pending.link) and not RecentlyRecorded(pending.winner, pending.itemId) then
+                AddLootEntry(pending.winner, pending.link, pending.itemId, quality, false)
+            end
+        elseif pending.tries < 5 then
+            table.insert(keep, pending)
+        else
+            Debug("gave up waiting for item quality " .. tostring(pending.itemId))
+        end
+    end
+    pendingQuality = keep
 end
 
 function GokoxLootHistory_OnChatLoot(msg)
     if not db then InitDB() end
+    if not IdentityReady() then
+        identityRetry.pending = true
+    end
     if not ShouldTrackNow() then
-        Debug("ignored loot (not in group): " .. tostring(msg))
+        Debug("ignored loot (not in group or raid instance): " .. tostring(msg))
         return false
     end
 
@@ -1249,11 +1787,26 @@ function GokoxLootHistory_OnChatLoot(msg)
 
     local ok, quality = IsRecordableQuality(link, itemId)
     if not ok then
+        -- Uncached items: keep epic/legendary color fallback, otherwise retry
+        -- after the client caches the item instead of dropping the drop.
+        CacheItemLink(link)
+        ok, quality = IsRecordableQuality(link, itemId)
+    end
+    if not ok then
+        if quality == nil then
+            QueueQualityRetry(msg, winner, link, itemId)
+            Debug("queued uncached item " .. tostring(itemId))
+            return false
+        end
         Debug("filtered quality " .. tostring(quality) .. " for item " .. tostring(itemId))
         return false
     end
     if IsCurrencyItem(itemId, link) then
         Debug("filtered currency item " .. tostring(itemId))
+        return false
+    end
+    if RecentlyRecorded(winner, itemId) then
+        Debug("deduped loot " .. tostring(itemId) .. " for " .. tostring(winner))
         return false
     end
 
@@ -1271,16 +1824,30 @@ end
 -- ============================================================
 -- Activation
 -- ============================================================
+local function ShouldBeActive()
+    return InGroup() or InRaidInstance()
+end
+
 local function Activate()
     if not db then InitDB() end
+    if not IdentityReady() then
+        identityRetry.pending = true
+        return
+    end
     RefreshClassCache()
-    if currentRaidId and db.raids[currentRaidId] and not OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName()) then
+    if currentRaidId and db.raids[currentRaidId] and not OwnerMatchesPlayer(db.raids[currentRaidId], RealPlayerName() or PlayerName()) then
         currentRaidId = nil
     end
     if CanResumeSession() then
         ResumeSession(ActiveSessionId())
     elseif not currentRaidId then
         StartRaidSession()
+    end
+    -- Session record is in SavedVariables as soon as the raid starts.
+    if currentRaidId and db.raids[currentRaidId] then
+        db.raids[currentRaidId].saved = true
+        db.lastSaveReason = "raid-entry"
+        PersistSaved()
     end
     if isActive then
         if minimapBtn then minimapBtn:Show() end
@@ -1292,6 +1859,9 @@ local function Activate()
 end
 
 local function Deactivate()
+    if ShouldBeActive() then
+        return
+    end
     if not isActive then
         if minimapBtn then minimapBtn:Hide() end
         return
@@ -1306,14 +1876,54 @@ local function Deactivate()
     Print("Inactive (left group/raid). History is kept.")
 end
 
-local function CheckGroupState()
+local function CheckTrackState_impl()
     if not db then return end
-    if InGroup() then
+    if not IdentityReady() then
+        identityRetry.pending = true
+        return
+    end
+    if ShouldBeActive() then
         Activate()
     else
         Deactivate()
     end
 end
+
+CheckTrackState = CheckTrackState_impl
+
+local function CheckGroupState()
+    CheckTrackState()
+end
+
+local function PrintDebugState_impl()
+    if not db then InitDB() end
+    local st = GetInstanceState()
+    local key = CharKey() or "(name not ready)"
+    local sid = currentRaidId or ActiveSessionId()
+    local raid = sid and db.raids[sid]
+    local items = raid and raid.loot and #raid.loot or 0
+    local totalRaids, totalItems = 0, 0
+    for _, r in pairs(db.raids or {}) do
+        totalRaids = totalRaids + 1
+        totalItems = totalItems + #(r.loot or {})
+    end
+    Print("---- debug ----")
+    Print("char key: " .. tostring(key) .. "  name: " .. tostring(RealPlayerName() or PlayerName()) .. "  realm: " .. tostring(RealmName()))
+    Print("group: raid=" .. tostring(GetNumRaidMembers and GetNumRaidMembers() or 0) .. " party=" .. tostring(GetNumPartyMembers and GetNumPartyMembers() or 0) .. " active=" .. tostring(isActive))
+    Print("instance: in=" .. tostring(st.inInstance) .. " type=" .. tostring(st.instanceType) .. " name=" .. tostring(st.name))
+    Print("zone: " .. tostring(st.zone) .. " / " .. tostring(st.subZone) .. "  diff=" .. tostring(DifficultyLabel()) .. " code=" .. tostring(st.difficultyCode) .. " idx=" .. tostring(st.difficultyIndex))
+    Print("session id: " .. tostring(sid) .. "  items this session: " .. tostring(items) .. "  saveSeq: " .. tostring(db.saveSeq or 0))
+    Print("saved raids: " .. tostring(totalRaids) .. "  saved items: " .. tostring(totalItems) .. "  tracking: " .. tostring(ShouldTrackNow()))
+    local unowned = 0
+    for _, r in pairs(db.raids or {}) do
+        if not SessionOwner(r) and RaidDropCount(r) > 0 then unowned = unowned + 1 end
+    end
+    if unowned > 0 then
+        Print(unowned .. " older raid(s) have no character tag. Choose All Characters to view them.")
+    end
+end
+
+PrintDebugState = PrintDebugState_impl
 
 -- ============================================================
 -- UI helpers
@@ -2324,15 +2934,56 @@ end
 -- ============================================================
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
+eventFrame:RegisterEvent("PLAYER_LOGIN")
 eventFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 eventFrame:RegisterEvent("PARTY_MEMBERS_CHANGED")
 eventFrame:RegisterEvent("RAID_ROSTER_UPDATE")
 eventFrame:RegisterEvent("CHAT_MSG_LOOT")
 eventFrame:RegisterEvent("PLAYER_LOGOUT")
+eventFrame:RegisterEvent("PLAYER_LEAVING_WORLD")
 eventFrame:RegisterEvent("PLAYER_TALENT_UPDATE")
 eventFrame:RegisterEvent("ACTIVE_TALENT_GROUP_CHANGED")
 eventFrame:RegisterEvent("CHARACTER_POINTS_CHANGED")
 eventFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+eventFrame:RegisterEvent("ZONE_CHANGED")
+eventFrame:RegisterEvent("ZONE_CHANGED_INDOORS")
+eventFrame:RegisterEvent("RAID_INSTANCE_WELCOME")
+
+local function OnWorldReady()
+    if not db then InitDB() end
+    if IdentityReady() then
+        MigrateDB()
+        RememberPlayerProfile(nil)
+    else
+        identityRetry.pending = true
+    end
+    RestoreBoss()
+    if currentRaidId and (not db.raids[currentRaidId] or not OwnerMatchesPlayer(db.raids[currentRaidId], RealPlayerName() or PlayerName())) then
+        currentRaidId = nil
+    end
+    characterFilter = nil
+    selectedRaidId = nil
+    local activeId = ActiveSessionId()
+    if activeId then
+        UpgradeSessionZone(db.raids[activeId])
+    end
+    -- Resume or start immediately when already inside ICC / Naxx after /reload or login.
+    CheckTrackState()
+    ApplyAutoSpec(true)
+    StartSpecRetry()
+    if db and not db.warnedUnowned then
+        local unowned = 0
+        for _, r in pairs(db.raids or {}) do
+            if not SessionOwner(r) and RaidDropCount(r) > 0 then
+                unowned = unowned + 1
+            end
+        end
+        if unowned > 0 then
+            Print(unowned .. " older raid(s) have no character tag. Choose All Characters to view them.")
+            db.warnedUnowned = true
+        end
+    end
+end
 
 eventFrame:SetScript("OnEvent", function(self, event, arg1)
     if event == "ADDON_LOADED" and arg1 == ADDON then
@@ -2340,32 +2991,26 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         RestoreBoss()
         CreateMinimapButton()
         Print("Loaded v" .. VERSION .. ". Tracks epic loot in party/raid. History stays after you leave. /glh")
-    elseif event == "PLAYER_ENTERING_WORLD" then
-        if not db then InitDB() end
-        RestoreBoss()
-        if currentRaidId and (not db.raids[currentRaidId] or not OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName())) then
-            currentRaidId = nil
+        if not IdentityReady() then
+            identityRetry.pending = true
         end
-        characterFilter = nil
-        selectedRaidId = nil
-        local activeId = ActiveSessionId()
-        if activeId then
-            UpgradeSessionZone(db.raids[activeId])
-        end
-        CheckGroupState()
-        ApplyAutoSpec(true)
-        StartSpecRetry()
+    elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
+        OnWorldReady()
     elseif event == "PARTY_MEMBERS_CHANGED" or event == "RAID_ROSTER_UPDATE" then
-        CheckGroupState()
+        CheckTrackState()
         RefreshClassCache()
     elseif event == "CHAT_MSG_LOOT" then
         OnChatLoot(arg1)
-    elseif event == "ZONE_CHANGED_NEW_AREA" then
+    elseif event == "ZONE_CHANGED_NEW_AREA" or event == "ZONE_CHANGED" or event == "ZONE_CHANGED_INDOORS" or event == "RAID_INSTANCE_WELCOME" then
         if not db then InitDB() end
         OnBossZoneChanged()
+        -- Zoning into ICC / Naxx, or between wings / Frozen Throne, must keep the session.
+        CheckTrackState()
         local id = currentRaidId or ActiveSessionId()
-        if id and db.raids[id] and OwnerMatchesPlayer(db.raids[id], PlayerName()) then
+        if id and db.raids[id] and OwnerMatchesPlayer(db.raids[id], RealPlayerName() or PlayerName()) then
             UpgradeSessionZone(db.raids[id])
+            db.lastSaveReason = "zone"
+            PersistSaved()
         end
         if mainFrame and mainFrame:IsShown() and RefreshUI then
             RefreshUI()
@@ -2377,16 +3022,39 @@ eventFrame:SetScript("OnEvent", function(self, event, arg1)
         ClearManualSpec()
         ApplyAutoSpec(true)
         StartSpecRetry()
-    elseif event == "PLAYER_LOGOUT" then
+    elseif event == "PLAYER_LOGOUT" or event == "PLAYER_LEAVING_WORLD" then
         if db then
-            if currentRaidId and db.raids[currentRaidId] and OwnerMatchesPlayer(db.raids[currentRaidId], PlayerName()) then
+            if currentRaidId and db.raids[currentRaidId] and OwnerMatchesPlayer(db.raids[currentRaidId], RealPlayerName() or PlayerName()) then
                 SetActiveSession(currentRaidId)
             end
+            db.lastSaveReason = "logout"
+            PersistSaved()
         end
     end
 end)
 
 eventFrame:SetScript("OnUpdate", function(self, elapsed)
+    if identityRetry.pending then
+        identityRetry.elapsed = identityRetry.elapsed + (elapsed or 0)
+        if identityRetry.elapsed >= 0.5 then
+            identityRetry.elapsed = 0
+            identityRetry.tries = identityRetry.tries + 1
+            if IdentityReady() then
+                identityRetry.pending = false
+                if db then MigrateDB() end
+                OnWorldReady()
+            elseif identityRetry.tries >= 10 then
+                identityRetry.pending = false
+            end
+        end
+    end
+    if #pendingQuality > 0 then
+        pendingQualityElapsed = pendingQualityElapsed + (elapsed or 0)
+        if pendingQualityElapsed >= 0.4 then
+            pendingQualityElapsed = 0
+            RetryPendingQuality()
+        end
+    end
     if not specRetry.pending then return end
     specRetry.elapsed = specRetry.elapsed + (elapsed or 0)
     if specRetry.elapsed < 1 then return end
@@ -2405,14 +3073,19 @@ SlashCmdList["GOKOXLOOTHISTORY"] = function(msg)
     if not db then InitDB() end
     msg = Trim(msg or ""):lower()
     if msg == "status" then
-        Print(isActive and "ACTIVE – tracking epic loot" or "Inactive (not in group/raid)")
+        Print((isActive or ShouldTrackNow()) and "ACTIVE – tracking epic loot" or "Inactive (not in group/raid)")
         Print("Raids saved: " .. CountRaids())
         local lootN = 0
         for _, r in pairs(db.raids) do lootN = lootN + #(r.loot or {}) end
         Print("Loot entries: " .. lootN)
+        Print("Each won item is written to SavedVariables immediately.")
     elseif msg == "debug" then
-        debugMode = not debugMode
-        Print("Debug " .. (debugMode and "ON" or "OFF"))
+        debugMode = true
+        PrintDebugState()
+        Print("Debug messages ON. /glh debugoff to hide verbose loot messages.")
+    elseif msg == "debugoff" then
+        debugMode = false
+        Print("Debug OFF")
     elseif msg == "test" then
         InjectTestLoot()
     elseif msg == "clear" or msg == "clear test" then
@@ -2422,7 +3095,7 @@ SlashCmdList["GOKOXLOOTHISTORY"] = function(msg)
         Print("/glh status - tracking and saved counts")
         Print("/glh test - inject a sample epic (check /reload persistence)")
         Print("/glh clear - remove test entries")
-        Print("/glh debug - toggle debug messages")
+        Print("/glh debug - print detection state (instance, session, char key, items)")
         Print("/glh resetcols - restore default column widths")
     elseif msg == "resetcols" then
         ResetColWidths()

@@ -21,14 +21,16 @@ BiS gear tracker for **ICC 25H**, **Ruby Sanctum 25H**, and **ToGC 25**. Shows a
 - `/gbis auto` — toggle the panel on Inspect
 - `/gbis char` — toggle the panel on Character (C)
 
-### GokoxLootHistory (v2.2)
+### GokoxLootHistory (v2.3)
 
-Raid and party loot history tracker. Records epic and legendary loot while you are in a group, with BiS/ALT tagging from `GokoxBiSTracker` when that addon is loaded.
+Raid and party loot history tracker. Records epic and legendary loot while you are in a group or inside a raid instance, with BiS/ALT tagging from `GokoxBiSTracker` when that addon is loaded. Each won item is written to SavedVariables immediately, so a `/reload`, disconnect, or zoning mid-raid does not drop loot that was already recorded.
 
 Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` enabled.
 
 **Features**
 - Raid/party loot history for epic and legendary items
+- Session starts or resumes on login, `/reload`, zoning, and raid instance welcome, including login inside Icecrown Citadel or Naxxramas
+- Loot is also recorded from raid instance detection when the group roster is late
 - Emblems, badges, and other currencies are ignored
 - History stays saved and viewable after you leave the group
 - Resizable Excel-style columns
@@ -48,7 +50,7 @@ Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` e
 - `/glh status` — show tracking status and saved raid count
 - `/glh test` — inject a sample epic so you can check `/reload` persistence
 - `/glh clear` — remove test entries
-- `/glh debug` — toggle debug messages
+- `/glh debug` — print instance, session, character key, and saved item counts
 - `/glh resetcols` — restore default column widths
 
 ### GokoxACPModern (v3.2.0.118 / 3.3.0)

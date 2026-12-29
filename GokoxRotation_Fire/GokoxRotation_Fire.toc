@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r Rotation - Fire Mage
+## Notes: Loaded automatically when the matching spec is active.
+## Author: Gokox
+## Version: 1.1.0
+## LoadOnDemand: 1
+## Dependencies: GokoxRotation
+
+Fire.lua

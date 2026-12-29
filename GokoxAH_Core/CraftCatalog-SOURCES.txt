@@ -1,0 +1,26 @@
+GokoxAH Craft Profit — 3.3.5a recipe catalog
+Generated 2026-12-29 from factual game database fields; no third-party addon code included.
+
+Data sources:
+- wowgaming/client-data, dbc_sql_v1: https://github.com/wowgaming/client-data/releases/tag/dbc_sql_v1
+  AzerothcoreDBCToSQL.zip SHA-256 e524aba0bc05aa06e2b6e5421eb80a2358fec1ae27f3ff352c15b2b75081737e
+  Spell and SkillLineAbility provide recipe spell, profession ID, output ID, consumed reagents,
+  output quantities and cooldowns.
+- AzerothCore WotLK world data: https://github.com/azerothcore/azerothcore-wotlk/tree/master/data/sql/base/db_world
+  item_template.sql SHA-256 5eefac784d70e5f921dc6edc59592487f03d63e82142f3be8edcf9318d0d8ef8
+  trainer_spell.sql SHA-256 8d4c6b06530c7420c55a348bd7b8593389ff1f0c734e5224ea820885952d3edf
+  skill_discovery_template.sql SHA-256 e8604093feb2530c2a4c0baa0cab399cb361791139c942184e8c478f87df954a
+  npc_vendor.sql SHA-256 7da6769d21c8f237644fbb2640fbe850dcb96490cd1c0e07156eae35279f92af
+  Used item IDs/names, binding flags, verified learn requirements, and unlimited-gold NPC item prices.
+
+Scope: 3,207 fixed-output spell recipes across Alchemy, Blacksmithing, Cooking, Enchanting,
+Engineering, First Aid, Inscription, Jewelcrafting, Leatherworking, Mining (smelting), and Tailoring.
+3,061 recipes have a known skill requirement from trainer spell, recipe item, discovery,
+or explicit SkillLineAbility rank. Remaining 146 show unknown skill rather than guess.
+Includes sellable enchanting scrolls, conservatively prices tier III vellum as a reagent.
+Minimum yield excludes mastery/bonus procs; fixed-output spells only. Bind-on-pickup, quest/conjured
+outputs, random prospecting/milling/disenchanting outcomes, missing inputs and recipes with multiple
+different output effects are excluded. Game data does not certify that every listed recipe is learnable
+or saleable on Warmane specifically; actual AH listings establish price coverage.
+Vendor estimates are reference values from unlimited-stock, normal-gold NPC listings, not confirmed
+Warmane merchant prices. No third-party code or raw source SQL/DBC included.

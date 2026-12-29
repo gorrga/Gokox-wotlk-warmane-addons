@@ -8,7 +8,7 @@ GokoxHub = GokoxHub or {}
 local Hub = GokoxHub
 
 local ADDON_NAME = "GokoxHub"
-local VERSION = "1.1"
+local VERSION = "1.2.1"
 local DEFAULT_ANGLE = 210
 local MINIMAP_RADIUS = 80
 local DRAG_THRESHOLD = 4
@@ -17,7 +17,7 @@ local BTN_SIZE = 44
 local ICON_SIZE = 36
 local BORDER_SIZE = 74
 local DEFAULT_MENU_W = 268
-local DEFAULT_MENU_H = 276
+local DEFAULT_MENU_H = 363
 local MIN_MENU_W = 220
 local MIN_MENU_H = 230
 local MAX_MENU_W = 480
@@ -84,6 +84,29 @@ Hub.ADDONS = {
         slash = "/gas",
         icon = "Interface\\Icons\\INV_Misc_Horn_02",
         note = "Timed chat sender",
+    },
+    {
+        name = "Auction House",
+        addon = "GokoxAH",
+        lodCore = "GokoxAH_Core",
+        slash = "/gah",
+        icon = "Interface\\Icons\\INV_Misc_Coin_01",
+        note = "Buy, sell & craft profit",
+    },
+    {
+        name = "Alts",
+        addon = "GokoxAlts",
+        slash = "/galts",
+        icon = "Interface\\Icons\\INV_Misc_Book_09",
+        note = "Alt lockouts & inventory",
+    },
+    {
+        name = "Rotation",
+        addon = "GokoxRotation",
+        slash = "/grot",
+        args = "options",
+        icon = "Interface\\Icons\\Ability_Warrior_Bloodthirst",
+        note = "Rotation settings & coach",
     },
     {
         name = "ACP Modern",
@@ -203,8 +226,9 @@ function Hub.GetAddOnState(addonName)
     if not addonName or not GetAddOnInfo then
         return "missing"
     end
-    local name, _, _, enabled, loadable, reason = GetAddOnInfo(addonName)
-    if not name then
+    -- Old clients may return nil or raise for an unknown addon name.
+    local ok, name, _, _, enabled, loadable, reason = pcall(GetAddOnInfo, addonName)
+    if not ok or not name then
         return "missing"
     end
     if not AddonEnabled(enabled) then
@@ -237,6 +261,32 @@ function Hub.IsAvailable(entry)
     return true
 end
 
+-- Hide missing addon folders rather than crowding the menu with them.
+-- Disabled or incomplete installs remain grey, retaining the original status cue.
+function Hub.IsPresent(entry)
+    return entry and Hub.GetAddOnState(entry.addon) ~= "missing"
+end
+
+local function InstalledCount()
+    local count = 0
+    for _, entry in ipairs(Hub.ADDONS) do
+        if Hub.IsPresent(entry) then count = count + 1 end
+    end
+    return count
+end
+
+local function HeightForRows(count, rowHeight)
+    return HEADER_H + FOOTER_H + 12 + count * rowHeight + math.max(count - 1, 0) * 3
+end
+
+local function MinHeight(count)
+    return math.max(MIN_MENU_H, HeightForRows(count, 20))
+end
+
+local function DefaultHeight(count)
+    return math.max(MIN_MENU_H, HeightForRows(count, 26) + 8)
+end
+
 local function EnsureLoaded(addonName)
     if not addonName then return true end
     if IsAddOnLoaded and IsAddOnLoaded(addonName) then
@@ -265,10 +315,11 @@ function Hub.Launch(entry)
         Print("GokoxHub: " .. entry.name .. " is not installed or disabled.")
         return false
     end
-    if entry.lodCore then
-        EnsureLoaded(entry.lodCore)
+    if entry.lodCore and not EnsureLoaded(entry.lodCore) then
+        Print("GokoxHub: " .. entry.name .. " core could not be loaded.")
+        return false
     end
-    local ran = Hub.RunSlash(entry.slash, "")
+    local ran = Hub.RunSlash(entry.slash, entry.args or "")
     if not ran then
         Print("GokoxHub: " .. entry.name .. " is not installed or disabled.")
         return false
@@ -282,6 +333,10 @@ end
 local function IsOtherGokoxMinimap(name)
     if type(name) ~= "string" then return false end
     if name == "GokoxHubMinimapButton" then return false end
+    -- A dropdown opened by a minimap button is not itself a minimap icon.
+    if string.match(name, "MinimapMenu$") then return false end
+    -- Alts keeps its own minimap hover tooltip for cross-character raid lockouts.
+    if string.match(name, "^GokoxAlts.*Minimap") then return false end
     if string.match(name, "^Gokox.*Minimap") then return true end
     return false
 end
@@ -387,7 +442,7 @@ function Hub.ResetPosition()
     GokoxHubDB.menuHeight = nil
     Hub.ApplyMinimapButton()
     if menu then
-        menu:SetSize(DEFAULT_MENU_W, DEFAULT_MENU_H)
+        menu:SetSize(DEFAULT_MENU_W, DefaultHeight(InstalledCount()))
         if menu.Layout then
             menu:Layout()
         end
@@ -468,12 +523,19 @@ end
 -- Folder menu
 ---------------------------------------------------------------------------
 local function RefreshRow(row, entry)
-    local available = Hub.IsAvailable(entry)
+    local present = Hub.IsPresent(entry)
+    local available = present and Hub.IsAvailable(entry)
     row.entry = entry
+    row.present = present
     row.available = available
+    if not present then
+        row:Hide()
+        return
+    end
+    row:Show()
     row.icon:SetTexture(entry.icon)
     row.name:SetText(entry.name)
-    row.slash:SetText(entry.slash)
+    row.slash:SetText(entry.slash .. (entry.args and (" " .. entry.args) or ""))
     if available then
         row.icon:SetVertexColor(1, 1, 1)
         row.icon:SetAlpha(1)
@@ -530,7 +592,13 @@ local function LayoutMenu()
     menu.footer:SetPoint("BOTTOMRIGHT", -MENU_PAD, 8)
     menu.footer:SetHeight(20)
 
-    local n = #Hub.ADDONS
+    local visible = {}
+    for _, row in ipairs(menu.rows) do
+        if row.present then
+            visible[#visible + 1] = row
+        end
+    end
+    local n = #visible
     local top = HEADER_H + 6
     local bottom = FOOTER_H + 6
     local avail = height - top - bottom
@@ -539,14 +607,15 @@ local function LayoutMenu()
     if n > 0 then
         local packed = n * rowH + (n - 1) * gap
         if avail > packed then
-            gap = (avail - n * rowH) / math.max(n - 1, 1)
+            -- Keep sparse menus compact; don't stretch a handful of rows apart.
+            gap = math.min(8, (avail - n * rowH) / math.max(n - 1, 1))
         else
             rowH = math.max(20, math.floor((avail - (n - 1) * gap) / n))
         end
     end
 
     for i = 1, n do
-        local row = menu.rows[i]
+        local row = visible[i]
         local y = -(top + (i - 1) * (rowH + gap))
         row:ClearAllPoints()
         row:SetHeight(rowH)
@@ -557,6 +626,10 @@ local function LayoutMenu()
             row.name:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
             row.name:SetPoint("RIGHT", row.slash, "LEFT", -6, 0)
         end
+    end
+
+    if menu.empty then
+        if n == 0 then menu.empty:Show() else menu.empty:Hide() end
     end
 
     if menu.grip then
@@ -595,7 +668,8 @@ local function CreateMenu()
 
     Hub.InitDB()
     local width = GokoxHubDB.menuWidth or DEFAULT_MENU_W
-    local height = GokoxHubDB.menuHeight or DEFAULT_MENU_H
+    local count = InstalledCount()
+    local height = math.max(GokoxHubDB.menuHeight or DefaultHeight(count), MinHeight(count))
 
     menu = CreateFrame("Frame", "GokoxHubMenu", UIParent)
     menu:SetSize(width, height)
@@ -604,7 +678,7 @@ local function CreateMenu()
     menu:EnableMouse(true)
     menu:SetMovable(true)
     menu:SetResizable(true)
-    menu:SetMinResize(MIN_MENU_W, MIN_MENU_H)
+    menu:SetMinResize(MIN_MENU_W, MinHeight(count))
     menu:SetMaxResize(MAX_MENU_W, MAX_MENU_H)
     menu:SetClampedToScreen(true)
     menu:Hide()
@@ -698,7 +772,7 @@ local function CreateMenu()
                 GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
                 GameTooltip:AddLine(entry.name)
                 GameTooltip:AddLine(entry.note, 0.8, 0.82, 0.88)
-                GameTooltip:AddLine(entry.slash, 0.55, 0.70, 0.95)
+                GameTooltip:AddLine(entry.slash .. (entry.args and (" " .. entry.args) or ""), 0.55, 0.70, 0.95)
                 if not self.available then
                     GameTooltip:AddLine("Not installed or disabled", 0.9, 0.35, 0.35)
                 end
@@ -721,6 +795,12 @@ local function CreateMenu()
         RefreshRow(row, entry)
     end
 
+    local empty = menu:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    empty:SetPoint("TOPLEFT", MENU_PAD + 4, -(HEADER_H + 18))
+    empty:SetText("No other Gokox addons installed.")
+    empty:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3])
+    menu.empty = empty
+
     local footer = CreateFrame("Button", "GokoxHubHideOthersToggle", menu)
     footer:SetHeight(20)
     footer:SetPoint("BOTTOMLEFT", MENU_PAD, 8)
@@ -739,7 +819,7 @@ local function CreateMenu()
 
     local label = footer:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     label:SetPoint("LEFT", box, "RIGHT", 6, 0)
-    label:SetText("Hide other Gokox minimap icons")
+    label:SetText("Hide Gokox icons (keep Alts)")
     label:SetTextColor(COLORS.muted[1], COLORS.muted[2], COLORS.muted[3])
     footer.label = label
 
@@ -785,9 +865,15 @@ local function CreateMenu()
 
     function menu:Refresh()
         Hub.InitDB()
+        local count = 0
         for i, entry in ipairs(Hub.ADDONS) do
             RefreshRow(self.rows[i], entry)
+            if self.rows[i].present then count = count + 1 end
         end
+        local minH = MinHeight(count)
+        self:SetMinResize(MIN_MENU_W, minH)
+        if self:GetHeight() < minH then self:SetHeight(minH) end
+        LayoutMenu()
         Paint(self.footer.box, COLORS.row, COLORS.border)
         if GokoxHubDB.hideOthers then
             self.footer.check:SetTexture(COLORS.green[1], COLORS.green[2], COLORS.green[3], 1)

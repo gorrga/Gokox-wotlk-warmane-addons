@@ -1,0 +1,16 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r Rotation
+## Notes: Passive spell recommendations for Fury, Ret, Frost, Unholy, Balance and Fire.
+## Author: Gokox
+## Version: 1.1.0
+## OptionalDeps: Skada
+## SavedVariables: GokoxRotationDB
+## SavedVariablesPerCharacter: GokoxRotationCharacterDB
+
+Core.lua
+Area.lua
+Burst.lua
+Bindings.lua
+Coach.lua
+UI.lua
+Minimap.lua

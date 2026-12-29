@@ -142,13 +142,41 @@ ICC and Ruby Sanctum boss overviews for **10N**, **10H**, **25N**, and **25H**. 
 
 See `GokoxBossGuide/README.txt` for install notes and chat shortcuts.
 
-### GokoxHub (v1.1)
+### GokoxAH (v3.10.0)
+
+Auction House helper for Wrath with Buy, Sell, Post All, My Auctions, Flips, and Craft Profit tabs. The core loads on demand.
+
+- Resizable, compact tables; market scans and pricing tools for buying, selling and flipping
+- Smart Craft Profit scan of 50 curated raid and profession-leveling recipes across all professions; optional full fixed-output recipe catalog
+- Calculates estimated reagent costs, net profit after the 5% Auction House cut, and profit margin; checks listing depth and shows profession requirements
+- Open the Auction House or use `/gah` / `/gokoxah`; install both `GokoxAH` and `GokoxAH_Core`.
+
+### GokoxRotation (v1.1.0)
+
+Passive PvE rotation helper for **Fury Warrior, Retribution Paladin, Frost DK, Unholy DK, Balance Druid, and Fire Mage (TTW / Frostfire)**. Each spec is loaded on demand; the shared addon never casts spells for you.
+
+**Features**
+- Adjustable 3–5 rolling spell icons, a gold next-spell glow, and an offensive cooldown strip
+- Live proc, disease/DoT, rune, mana, and cast-time recommendations; optional smart AoE and burst timing
+- Keybinds, cooldown numbers, GCD sweep, adjustable opacity and size, automatic position lock in combat
+- Optional Skada-linked DPS Coach after confirmed boss kills; minimap and Hub settings access
+
+**How to use:** `/grot options`, `/grot show`, `/grot status`, `/grot report`. Install all seven Rotation folders and restart WoW. Skada is optional for the Coach. The six rotation modules have passed simulated Wrath API tests; verify new spec behavior in live Warmane raids.
+
+**In-game screenshots (Retribution, earlier five-icon build)**
+
+![Rotation queue in game](docs/rotation/queue.png)
+
+![Rotation options in game](docs/rotation/settings.png)
+
+### GokoxHub (v1.2.1)
 
 One draggable minimap folder for Gokox addons. Left-click opens a list of installed Gokox addons and launches each one through its own slash command. Right-click drag moves the icon.
 
 **Features**
 - Single minimap button that can hide the other Gokox minimap buttons
 - Loads Load on Demand cores such as `GokoxBossGuide_Core` when you launch that addon
+- Rotation launcher opens GokoxRotation settings without loading unrelated spec modules
 - Resizable window; position and size are saved
 
 **Slash commands**
@@ -178,8 +206,17 @@ One draggable minimap folder for Gokox addons. Left-click opens a list of instal
    World of Warcraft/Interface/AddOns/GokoxRaidBrowser_Main/GokoxRaidBrowser_Main.toc
    World of Warcraft/Interface/AddOns/GokoxBossGuide/GokoxBossGuide.toc
    World of Warcraft/Interface/AddOns/GokoxBossGuide_Core/GokoxBossGuide_Core.toc
+   World of Warcraft/Interface/AddOns/GokoxAH/GokoxAH.toc
+   World of Warcraft/Interface/AddOns/GokoxAH_Core/GokoxAH_Core.toc
    World of Warcraft/Interface/AddOns/GokoxHub/GokoxHub.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation/GokoxRotation.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation_Fury/GokoxRotation_Fury.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation_Ret/GokoxRotation_Ret.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation_Frost/GokoxRotation_Frost.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation_Unholy/GokoxRotation_Unholy.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation_Balance/GokoxRotation_Balance.toc
+   World of Warcraft/Interface/AddOns/GokoxRotation_Fire/GokoxRotation_Fire.toc
    ```
 
 3. Restart the game, or type `/reload` if the folders were already present.
-4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`, `GokoxBossGuide_Core`) enabled.
+4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`, `GokoxBossGuide_Core`,  `GokoxAH_Core`, and all six `GokoxRotation_*` modules) enabled. The Rotation DPS Coach can also read Skada combat data.

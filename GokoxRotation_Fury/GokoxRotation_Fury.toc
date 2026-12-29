@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r Rotation - Fury Warrior
+## Notes: Loaded automatically when the matching spec is active.
+## Author: Gokox
+## Version: 1.1.0
+## LoadOnDemand: 1
+## Dependencies: GokoxRotation
+
+Fury.lua

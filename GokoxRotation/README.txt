@@ -1,4 +1,4 @@
-GokoxRotation 1.1.0 - WotLK 3.3.5a / Warmane
+GokoxRotation 1.1.8 - WotLK 3.3.5a / Warmane
 Extract ALL SEVEN folders from the ZIP directly into Interface/AddOns (do not
 nest the six child folders inside GokoxRotation). Enable all seven entries.
 Completely restart WoW after first installing this version so the client
@@ -204,3 +204,112 @@ v1.1.0: Balance Druid, Fire Mage, faster updates
 Sources: original 3.3.5 FrameXML cast-time and event conventions:
 https://github.com/wowgaming/3.3.5-interface-files
 See Balance.lua / Fire.lua for the Warmane rotation guide references.
+
+v1.1.1 - actionable DPS Coach
+- Same passive rotation and boss-kill/Skada behavior. The three strongest
+  observed improvement opportunities are ranked by sample duration or proc
+  count, not estimated lost DPS. Details include usable priority delays,
+  actual casts, unused natural proc expirations (Bloodsurge, Rime and Hot
+  Streak), resource caps, disease/DoT gaps and cooldown ready time.
+- Delay tracking excludes active GCDs/casts, movement, invalid range,
+  target switches, discontinuous samples and a 0.6 second reaction grace.
+  Encounter mechanics and deliberate cooldown holds can justify delays;
+  opportunities are not a guaranteed number of missed casts.
+- Minimal row layout with independently saved opacity, movable placement,
+  width resize (bottom-right grip; height follows content), Lock toggle,
+  combat movement/resize guard. /grot report reopens the last report;
+  /grot coach on|off still controls tracking.
+- Mocked Wrath tests cover six specs, observation gaps, proc expiry vs
+  consumption, and saved report window controls; live verification pending.
+
+v1.1.2 - equipment cooldowns and passive procs
+- Independent Equipment CDs / Active procs toggles (default on), from
+  display settings, minimap quick menu or /grot equipment on|off and
+  /grot procs on|off. Class cooldowns retain their existing behavior.
+- Automatically recognize equipped offensive on-use trinkets and engineering
+  glove enchants; use actual inventory cooldowns and active player buffs.
+  No item activation, estimated internal cooldown, or passive-trinket use
+  button. Unknown/disabled cooldowns are not falsely marked ready.
+- Active trinket, Lightweave/Swordguard, weapon enchants and runeforges,
+  including owned Razorice target stacks. Shadowmourne: Soul Fragment
+  count and Chaos Bane duration only when equipped. Stacking proc icons
+  show the stack count, with remaining duration in the tooltip.
+- Compact separated groups below the same five-spell queue; if many
+  procs overlap, wrap the lower row instead of widening the queue.
+  No extra labels in-game. Gold active border, actual remaining timers.
+- Numeric item/enchants and spell IDs: AzerothCore WotLK item_template.sql
+  https://github.com/azerothcore/azerothcore-wotlk/tree/master/data/sql/base/db_world
+  and 3.3.5a Spell/SpellItemEnchantment SQL from
+  https://github.com/wowgaming/client-data/releases/tag/dbc_sql_v1
+  including explicit scripted variable trinket effects. Local data is not
+  a guarantee of private-server-specific item scripts or custom items.
+
+v1.1.3 - equipment detection compatibility
+- Accept missing/blank enchant fields, and fall back to the actual equipped
+  item spell and a private inventory tooltip scan for verified offensive
+  on-use effects and enchants. Fall back to real item cooldowns if the
+  inventory cooldown query is disabled, and recognize Hyperspeed from its
+  observed player aura when glove metadata is missing.
+- Normal/heroic sibling aura compatibility; allow real known active procs
+  that have no client expiry timestamp (gold icon, no invented timer).
+  An actual known aura from an unrecognized equipped trinket is labeled
+  source unverified. Shadowmourne still requires its equipped item ID.
+- A settings-only gear count distinguishes detected sources from active
+  procs. /grot gear (or minimap > Gear diagnostics) prints item/enchant IDs,
+  recognized effects and active state; inactive passives remain hidden.
+- Read-only Wrath mock tests cover missing links/tooltip data, alternate
+  aura IDs, unavailable cooldown API and proc expiry; live validation needed.
+
+v1.1.4 - persistent trinkets and weapon procs
+- Both equipped trinkets remain visible beside engineering gloves, even
+  when passive or unknown/static. Active effects show their actual timer
+  and gold border. Inactive passives are grey, never falsely "Ready".
+- Amber timer = estimated internal cooldown since a real observed proc.
+  Derived from the matching equipped item spell in AzerothCore spell_proc
+  (45 verified references, DBW 105s, STS 45s):
+  https://github.com/azerothcore/azerothcore-wotlk/blob/master/data/sql/base/db_world/spell_proc.sql
+  Warmane scripts can differ; the timer is an estimate and never starts
+  from a fictional proc. Unknown/unobserved ICDs remain blank.
+- Equipped weapon enchants/runeforges stay in the separate proc group
+  while waiting. Identical dual-wield enchants merge; observe active
+  copies and longest actual timer. Shadowmourne switches from 0/actual
+  Soul Fragments to Chaos Bane while active. Other transient gear proc
+  icons still show while active only.
+- Independent Equipment CDs and Gear procs switches in settings and the
+  minimap menu, /grot equipment and /grot procs. /grot gear diagnostics
+  remain available. Existing spell queue, glow and Coach unchanged.
+- Update all seven folders; when installing new Lua files or TOC changes
+  on the 3.3.5a client, fully exit/restart WoW instead of only /reload.
+
+v1.1.5 - single trinket icons and double-proc indicator
+- Known active trinket procs and estimated ICDs stay on their equipped
+  trinket icons. No duplicate aura icon appears beside the weapon procs,
+  including supported normal/heroic variants. With Equipment CDs disabled,
+  Gear procs can still show active-only trinket effects independently.
+- A merged dual-wield Berserking icon shows a small ×2 badge only while
+  both actual procs overlap. Its countdown remains the longest remaining
+  active duration; the badge clears when one proc expires or is removed.
+- Existing rotation queue, settings, cooldowns and proc tracking preserved.
+
+v1.1.6 - DPS Coach crash fix
+- Wrath may return nil for an empty FontString and zero for its text height.
+  Coach now measures the intended text and safely normalizes incomplete
+  saved advice, so boss reports without measured advice render normally.
+- Missing partner uptime/cooldown fields in older reports display ? rather
+  than fabricated values. Existing tracked metrics and UI remain unchanged.
+- Regression reproduces Coach.lua:355 on the old build with Wrath-shaped
+  empty text APIs, then verifies boss kill, fallback report and reopen.
+
+v1.1.7 - Active cooldown and proc halo
+- Active real class buffs, trinket uses/procs, engineering and weapon
+  effects now have a soft gold halo (55% of the main spell glow).
+- Inactive/ready/cooldown/estimated ICD/standby icons do not glow; cast-only
+  summon duration estimates do not glow without a verified active aura.
+- Resize anchors scale with the lower icons. Hidden/reused rows clear halos.
+  Existing timers, colors, dual Berserking badge, queue and Coach preserved.
+
+v1.1.8 - Fine visual tuning
+- Main suggestion and active cooldown/proc halos have 15% wider spread.
+- Lower-strip icon and group spacing increased by 10%, including wrap
+  row spacing; main spell spacing and panel width remain unchanged.
+- Timers, badge, lock settings, rotation priorities and Coach unchanged.

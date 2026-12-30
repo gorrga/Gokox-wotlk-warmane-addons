@@ -1,4 +1,4 @@
--- Gokox BiS Tracker v2.10 (WoW 3.3.5a / Warmane)
+-- Gokox BiS Tracker v2.11 (WoW 3.3.5a / Warmane)
 -- Shows a BiS panel next to Inspect and Character (C) windows.
 -- Lightweight: nothing runs until the panel is shown; events are only registered while it is open.
 
@@ -110,12 +110,12 @@ end
 
 -- Count empty sockets by scanning tooltip textures (reliable on 3.3.5)
 local EMPTY_SOCKET_TEX = {
-    ["Interface\ItemSocketingFrame\UI-EmptySocket-Meta"] = true,
-    ["Interface\ItemSocketingFrame\UI-EmptySocket-Red"] = true,
-    ["Interface\ItemSocketingFrame\UI-EmptySocket-Yellow"] = true,
-    ["Interface\ItemSocketingFrame\UI-EmptySocket-Blue"] = true,
-    ["Interface\ItemSocketingFrame\UI-EmptySocket"] = true,
-    ["Interface\ItemSocketingFrame\UI-EmptySocket-Prismatic"] = true,
+    ["Interface\\ItemSocketingFrame\\UI-EmptySocket-Meta"] = true,
+    ["Interface\\ItemSocketingFrame\\UI-EmptySocket-Red"] = true,
+    ["Interface\\ItemSocketingFrame\\UI-EmptySocket-Yellow"] = true,
+    ["Interface\\ItemSocketingFrame\\UI-EmptySocket-Blue"] = true,
+    ["Interface\\ItemSocketingFrame\\UI-EmptySocket"] = true,
+    ["Interface\\ItemSocketingFrame\\UI-EmptySocket-Prismatic"] = true,
 }
 
 local function HasEmptySocket(link)
@@ -168,6 +168,31 @@ end
 
 local panel, rows, headerRow
 local state = { unit = nil, inspect = false, pending = false, tries = 0, elapsed = 0 }
+local Refresh
+-- The Wrath inspect buffer supplies visible-item links until the inspect
+-- reply arrives. INSPECT_TALENT_READY has no GUID on stock 3.3.5a; track
+-- NotifyInspect (including Blizzard's calls) and never score another GUID.
+local inspectRequest, inspectReady, inspectAt, inspectAmbiguous
+local function Guid(unit)
+    return unit and UnitExists(unit) and UnitGUID(unit) or nil
+end
+local function NoteInspect(unit)
+    local guid = Guid(unit)
+    if not guid then return end
+    if inspectRequest and not inspectReady and inspectRequest ~= guid then
+        inspectAmbiguous = true -- one old reply may still be in flight
+    end
+    inspectRequest, inspectReady, inspectAt = guid, nil, nil
+    state.tries, state.elapsed = 0, 0
+    if state.inspect and panel and panel:IsShown() then
+        state.eqCache = nil
+        state.pending = true
+        Refresh()
+    end
+end
+local function InspectIsReady(unit)
+    return inspectReady and inspectReady == Guid(unit) and inspectAt and GetTime() - inspectAt >= 0.4
+end
 local specOverride = {}
 
 ---------------------------------------------------------------------------
@@ -201,19 +226,138 @@ local function ClassHex(class)
     return string.format("|cff%02x%02x%02x", c.r * 255, c.g * 255, c.b * 255)
 end
 
-local function ReadEquipped(unit)
-    local eq = {}
-    for slot = 1, 18 do
-        local link = GetInventoryItemLink(unit, slot)
-        if link then
-            local id = tonumber(link:match("item:(%d+)"))
-            local name, _, q, ilvl, _, _, _, _, loc = GetItemInfo(link)
-            if not name then state.pending = true end
-            eq[slot] = { id = id, link = link, name = name, q = q, ilvl = ilvl, loc = loc }
-        elseif GetInventoryItemTexture(unit, slot) then
-            state.pending = true
+-- Do not ask GetItemInfo for an appearance hyperlink. Resolve the actual
+-- item ID first, then load its canonical name, quality, level and slot type.
+local invTip = CreateFrame("GameTooltip", "GokoxBiSInventoryTip", nil, "GameTooltipTemplate")
+local function LinkId(link)
+    return type(link) == "string" and tonumber(link:match("item:(%d+)")) or nil
+end
+local function PositiveId(value)
+    local n = tonumber(value)
+    return n and n > 0 and n or nil
+end
+local function SafeInventoryId(api, unit, slot)
+    if type(api) ~= "function" then return nil end
+    local ok, id = pcall(api, unit, slot)
+    return ok and PositiveId(id) or nil
+end
+local SLOT_LOCS = {
+    [1]={INVTYPE_HEAD=true}, [2]={INVTYPE_NECK=true}, [3]={INVTYPE_SHOULDER=true},
+    [5]={INVTYPE_CHEST=true,INVTYPE_ROBE=true}, [6]={INVTYPE_WAIST=true}, [7]={INVTYPE_LEGS=true},
+    [8]={INVTYPE_FEET=true}, [9]={INVTYPE_WRIST=true}, [10]={INVTYPE_HAND=true},
+    [11]={INVTYPE_FINGER=true}, [12]={INVTYPE_FINGER=true}, [13]={INVTYPE_TRINKET=true},
+    [14]={INVTYPE_TRINKET=true}, [15]={INVTYPE_CLOAK=true},
+    [16]={INVTYPE_2HWEAPON=true,INVTYPE_WEAPON=true,INVTYPE_WEAPONMAINHAND=true},
+    [17]={INVTYPE_2HWEAPON=true,INVTYPE_WEAPON=true,INVTYPE_WEAPONOFFHAND=true,INVTYPE_SHIELD=true,INVTYPE_HOLDABLE=true},
+    [18]={INVTYPE_RANGED=true,INVTYPE_RANGEDRIGHT=true,INVTYPE_THROWN=true,INVTYPE_RELIC=true},
+}
+local function StripColors(text)
+    return (text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""))
+end
+local function LevelPattern()
+    local format = ITEM_LEVEL or "Item Level %d"
+    local before, after = format:match("^(.-)%%d(.*)$")
+    if not before then before, after = "Item Level ", "" end
+    local function escape(text) return (text:gsub("([^%w])", "%%%1")) end
+    return "^%s*" .. escape(before:lower()) .. "(%d+)" .. escape(after:lower()) .. "%s*$"
+end
+local function ReadSlotTooltip(unit, slot)
+    invTip:ClearLines()
+    invTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+    local ok, hasItem = pcall(invTip.SetInventoryItem, invTip, unit, slot)
+    local tipLink, tipLevel
+    if ok and hasItem then
+        local okItem, _, link = pcall(invTip.GetItem, invTip)
+        if okItem then tipLink = link end
+        local pattern = LevelPattern()
+        for i = 1, invTip:NumLines() do
+            local fs = _G["GokoxBiSInventoryTipTextLeft" .. i]
+            local text = fs and fs:GetText()
+            if text then
+                text = StripColors(text):lower()
+                tipLevel = tonumber(text:match(pattern) or text:match("^%s*item level%s+(%d+)%s*$"))
+                if tipLevel then break end
+            end
         end
     end
+    invTip:Hide()
+    return tipLink, tipLevel
+end
+local function ReadCandidate(id, slot, mogId, tipLevel)
+    if not id or id == mogId then return nil end
+    local name, _, q, ilvl, loc = ItemInfo(id)
+    if not name or not ilvl or not loc or q == nil then
+        return { id=id, loading=true }
+    end
+    if not SLOT_LOCS[slot][loc] or (tipLevel and ilvl ~= tipLevel) then return nil end
+    return { id=id, name=name, q=q, ilvl=ilvl, loc=loc }
+end
+local function Unknown(reason, diag)
+    state.pending = true
+    return { unknown=true, reason=reason, diag=diag }
+end
+local function ResolveSlot(unit, slot, link, invId, mogId, tipLink, tipLevel)
+    local linkId, tipId = LinkId(link), LinkId(tipLink)
+    local diag = { link=linkId, inventory=invId, appearance=mogId, tooltip=tipId, level=tipLevel }
+    local candidates, count = {}, 0
+    local function add(id)
+        if not id or candidates[id] or id == mogId then return end
+        local c = ReadCandidate(id, slot, mogId, tipLevel)
+        if c then candidates[id], count = c, count + 1 end
+    end
+    add(tipId); add(invId); add(linkId)
+    local e
+    if state.inspect and not tipId and not tipLevel and not (mogId and count == 1) then
+        return Unknown("Waiting for equipped tooltip", diag)
+    end
+    -- The tooltip built for this actual equipped slot is authoritative when
+    -- it differs from the visible link, provided its level/type agree. If
+    -- all sources disagree without decisive evidence, do not guess.
+    if tipId and candidates[tipId] and (tipId ~= linkId or tipId == invId or not invId or mogId or (tipLevel and count == 1)) then
+        e = candidates[tipId]
+    elseif count == 1 then
+        for _, c in pairs(candidates) do e = c end
+    end
+    if not e or e.loading then return Unknown(e and "Waiting for item data" or "Actual item not yet confirmed", diag) end
+    -- Use only an instance link for exactly this ID. An alternate/appearance
+    -- link may carry unrelated enchants, sockets, or suffixes.
+    e.link = tipId == e.id and tipLink or (linkId == e.id and link or nil)
+    e.diag = diag
+    return e
+end
+local function ReadEquipped(unit)
+    local eq = {}
+    if state.inspect and not InspectIsReady(unit) then
+        for _, slot in ipairs(AVG_SLOTS) do eq[slot] = Unknown("Waiting for this player's inspect data") end
+        state.lastEq = eq
+        return eq
+    end
+    local guid = Guid(unit)
+    if not state.eqCache or state.eqCache.guid ~= guid then state.eqCache = { guid=guid, slots={} } end
+    for _, slot in ipairs(AVG_SLOTS) do
+        local link = GetInventoryItemLink(unit, slot)
+        local invId = SafeInventoryId(GetInventoryItemID, unit, slot)
+        local mogId = SafeInventoryId(GetInventoryItemTransmog, unit, slot)
+        local hasTexture = GetInventoryItemTexture(unit, slot)
+        if link or invId or hasTexture or mogId then
+            local cached = state.eqCache.slots[slot]
+            local fingerprint = tostring(link) .. ":" .. tostring(invId) .. ":" .. tostring(mogId) .. ":" .. tostring(hasTexture)
+            local tipLink, tipLevel
+            if cached and cached.fingerprint == fingerprint and cached.confirmed then
+                tipLink, tipLevel = cached.tipLink, cached.tipLevel
+            else
+                tipLink, tipLevel = ReadSlotTooltip(unit, slot)
+            end
+            local e = ResolveSlot(unit, slot, link, invId, mogId, tipLink, tipLevel)
+            -- Do not re-scan successful slots on every spec/cache refresh.
+            state.eqCache.slots[slot] = { fingerprint=fingerprint, tipLink=tipLink, tipLevel=tipLevel,
+                confirmed=not e.unknown and (tipLink ~= nil or tipLevel ~= nil or mogId ~= nil) }
+            eq[slot] = e
+        else
+            state.eqCache.slots[slot] = nil
+        end
+    end
+    state.lastEq = eq
     return eq
 end
 
@@ -221,6 +365,7 @@ local function AverageItemLevel(eq)
     local total = 0
     for _, s in ipairs(AVG_SLOTS) do
         local e = eq[s]
+        if e and e.unknown then return nil end
         if e and e.ilvl then total = total + e.ilvl end
     end
     local div = 17
@@ -229,9 +374,9 @@ local function AverageItemLevel(eq)
 end
 
 -- Exact GearScoreLite item score (no enchant penalty – same as common Lite usage)
-local function GearScore_GetItemScore(itemLink)
-    if not itemLink then return 0, 0 end
-    local _, _, itemRarity, itemLevel, _, _, _, _, itemEquipLoc = GetItemInfo(itemLink)
+local function GearScore_GetItemScore(entry)
+    if not entry then return 0, 0 end
+    local itemRarity, itemLevel, itemEquipLoc = entry.q, entry.ilvl, entry.loc
     if not itemLevel or not itemEquipLoc or not GS_ItemTypes[itemEquipLoc] then
         return 0, itemLevel or 0
     end
@@ -262,48 +407,23 @@ local function GearScore_GetItemScore(itemLink)
 end
 
 -- Exact GearScoreLite unit score (Titan's Grip + Hunter weapon/ranged weights)
-local function CalculateGearScore(unit)
-    if not unit or not UnitExists(unit) or not UnitIsPlayer(unit) then return 0 end
+local function CalculateGearScore(unit, eq)
+    if not unit or not UnitExists(unit) or not UnitIsPlayer(unit) then return nil end
+    for _, slot in ipairs(AVG_SLOTS) do if eq[slot] and eq[slot].unknown then return nil end end
     local _, playerClass = UnitClass(unit)
-    local gearScore, itemCount, levelTotal = 0, 0, 0
-    local titanGrip = 1
-
-    local mainLink = GetInventoryItemLink(unit, 16)
-    local offLink  = GetInventoryItemLink(unit, 17)
-
-    if mainLink and offLink then
-        local _, _, _, _, _, _, _, _, mainLoc = GetItemInfo(mainLink)
-        if mainLoc == "INVTYPE_2HWEAPON" then titanGrip = 0.5 end
-    end
-
-    -- Off-hand first (slot 17)
-    if offLink then
-        local _, _, _, _, _, _, _, _, offLoc = GetItemInfo(offLink)
-        if offLoc == "INVTYPE_2HWEAPON" then titanGrip = 0.5 end
-        local tempScore, itemLevel = GearScore_GetItemScore(offLink)
-        if playerClass == "HUNTER" then tempScore = tempScore * 0.3164 end
-        gearScore = gearScore + tempScore * titanGrip
-        itemCount = itemCount + 1
-        levelTotal = levelTotal + (itemLevel or 0)
-    end
-
-    -- All other slots except shirt (4) and off-hand (17)
-    for i = 1, 18 do
-        if i ~= 4 and i ~= 17 then
-            local link = GetInventoryItemLink(unit, i)
-            if link then
-                local tempScore, itemLevel = GearScore_GetItemScore(link)
-                if i == 16 and playerClass == "HUNTER" then tempScore = tempScore * 0.3164 end
-                if i == 18 and playerClass == "HUNTER" then tempScore = tempScore * 5.3224 end
-                if i == 16 then tempScore = tempScore * titanGrip end
-                gearScore = gearScore + tempScore
-                itemCount = itemCount + 1
-                levelTotal = levelTotal + (itemLevel or 0)
-            end
+    local gearScore, titanGrip = 0, 1
+    local main, off = eq[16], eq[17]
+    if main and off and (main.loc == "INVTYPE_2HWEAPON" or off.loc == "INVTYPE_2HWEAPON") then titanGrip = 0.5 end
+    for _, slot in ipairs(AVG_SLOTS) do
+        local e = eq[slot]
+        if e then
+            local score = GearScore_GetItemScore(e)
+            if (slot == 16 or slot == 17) and playerClass == "HUNTER" then score = score * 0.3164 end
+            if slot == 18 and playerClass == "HUNTER" then score = score * 5.3224 end
+            if slot == 16 or slot == 17 then score = score * titanGrip end
+            gearScore = gearScore + score
         end
     end
-
-    if gearScore <= 0 then return 0 end
     return math.floor(gearScore)
 end
 
@@ -370,8 +490,11 @@ local function MatchList(list, eq)
     end
     for i, r in ipairs(list) do
         if not res[i] then
-            local bisName = ItemInfo(r.id)
-            local e = bisName and find(r, function(e) return e.name == bisName end)
+            local _, _, _, bisLevel = ItemInfo(r.id)
+            local normalIds = GBT_NORMAL_RANKS and GBT_NORMAL_RANKS[r.id]
+            local e = bisLevel and normalIds and find(r, function(e)
+                return not e.unknown and InList(e.id, normalIds) and e.ilvl < bisLevel
+            end)
             if e then res[i] = { status = "LOW", e = e } end
         end
     end
@@ -383,7 +506,8 @@ local function MatchList(list, eq)
     end
     for i, r in ipairs(list) do
         if not res[i] then
-            res[i] = { status = "NO", e = find(r, function() return true end) }
+            local e = find(r, function() return true end)
+            res[i] = { status = e and e.unknown and "UNKNOWN" or "NO", e = e }
         end
     end
     return res
@@ -394,12 +518,14 @@ local STATUS_TEXT = {
     LOW = "|cffffd100N|r",
     ALT = "|cff66bbffALT|r",
     NO  = "|cffff4040--|r",
+    UNKNOWN = "|cff999999?|r",
 }
 local STATUS_HELP = {
     OK  = "|cff00ff00Has the BiS item.|r",
     LOW = "|cffffd100Has the same item, but a lower version (normal instead of heroic).|r",
     ALT = "|cff66bbffHas a listed alternative, not the BiS item.|r",
     NO  = "|cffff4040Missing.|r",
+    UNKNOWN = "|cffaaaaaaActual equipped item is not confirmed. No BiS credit or missing penalty is guessed.|r",
 }
 
 ---------------------------------------------------------------------------
@@ -452,8 +578,6 @@ end
 ---------------------------------------------------------------------------
 -- UI
 ---------------------------------------------------------------------------
-local Refresh
-
 local function RowOnEnter(self)
     if not self.bisId then return end
     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
@@ -764,11 +888,12 @@ local function CreatePanel()
     end)
 
     panel:SetScript("OnEvent", function(self, event, arg1)
-        if event == "INSPECT_TALENT_READY" then
-            if state.inspect then Refresh() end
+        if event == "PLAYER_TARGET_CHANGED" then
+            if state.inspect then state.eqCache = nil; state.tries = 0; Refresh() end
         elseif event == "UNIT_INVENTORY_CHANGED" or event == "PLAYER_EQUIPMENT_CHANGED" then
             if event == "PLAYER_EQUIPMENT_CHANGED" or (state.unit and arg1 and UnitIsUnit(arg1, state.unit)) then
                 state.tries = 0
+                state.eqCache = nil
                 Refresh()
             end
         elseif event == "PLAYER_TALENT_UPDATE" or event == "ACTIVE_TALENT_GROUP_CHANGED" then
@@ -776,7 +901,7 @@ local function CreatePanel()
         end
     end)
     panel:SetScript("OnShow", function(self)
-        self:RegisterEvent("INSPECT_TALENT_READY")
+        self:RegisterEvent("PLAYER_TARGET_CHANGED")
         self:RegisterEvent("UNIT_INVENTORY_CHANGED")
         self:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
         self:RegisterEvent("PLAYER_TALENT_UPDATE")
@@ -804,8 +929,10 @@ Refresh = function()
     if not panel or not panel:IsShown() then return end
     if state.inspect and InspectFrame and InspectFrame.unit then state.unit = InspectFrame.unit end
     local unit = state.unit
-    if not unit or not UnitExists(unit) then return end
+    if not unit or not UnitExists(unit) or not UnitIsPlayer(unit) then panel:Hide(); return end
     state.pending = false
+    local guid = Guid(unit)
+    if state.guid ~= guid then state.guid, state.eqCache, state.tries = guid, nil, 0 end
 
     local name = UnitName(unit) or "?"
     local _, class = UnitClass(unit)
@@ -827,7 +954,7 @@ Refresh = function()
         return
     end
 
-    local detected = DetectSpec(class, state.inspect)
+    local detected = (not state.inspect or InspectIsReady(unit)) and DetectSpec(class, state.inspect) or nil
     local spec, tag = specOverride[name], "|cffff9900(manual)|r"
     if not spec or not classData[spec] then
         spec, tag = detected, ""
@@ -841,7 +968,7 @@ Refresh = function()
 
     local eq = ReadEquipped(unit)
     local res = MatchList(list, eq)
-    local gs = CalculateGearScore(unit)
+    local gs = CalculateGearScore(unit, eq)
     local avgIlvl = AverageItemLevel(eq)
 
     -- Hide off-hand when BiS main hand is 2H
@@ -852,7 +979,7 @@ Refresh = function()
     end
     local hideOH = mhLoc == "INVTYPE_2HWEAPON" and ohLoc and ohLoc ~= "INVTYPE_2HWEAPON"
 
-    local shown, okCount, lowCount, altCount, total = 0, 0, 0, 0, 0
+    local shown, okCount, lowCount, altCount, total, unknownCount = 0, 0, 0, 0, 0, 0
     for i, r in ipairs(list) do
         if not (hideOH and r.slot == "OffHand") and shown < MAX_ROWS then
             shown = shown + 1
@@ -867,7 +994,10 @@ Refresh = function()
             row.slot:SetText(SLOT_LABEL[r.slot] or r.slot)
 
             local e = m.e
-            if e then
+            if e and e.unknown then
+                row.wearing = e.reason
+                row.now:SetText("|cffaaaaaa" .. e.reason .. "|r")
+            elseif e then
                 row.wearing = (e.name or ("item " .. (e.id or "?"))) .. (e.ilvl and (" (" .. e.ilvl .. ")") or "")
                 local mark = ""
                 if e.link then
@@ -892,7 +1022,8 @@ Refresh = function()
 
             if m.status == "OK" then okCount = okCount + 1
             elseif m.status == "LOW" then lowCount = lowCount + 1
-            elseif m.status == "ALT" then altCount = altCount + 1 end
+            elseif m.status == "ALT" then altCount = altCount + 1
+            elseif m.status == "UNKNOWN" then unknownCount = unknownCount + 1 end
             row:Show()
         end
     end
@@ -904,27 +1035,28 @@ Refresh = function()
     panel.title:SetText(ClassHex(class) .. name .. "|r  ·  " .. (spec or "?") .. " " .. tag)
 
     local pct = total > 0 and math.floor(okCount / total * 100 + 0.5) or 0
-    local missCount = total - okCount - lowCount - altCount
+    local missCount = total - okCount - lowCount - altCount - unknownCount
     if missCount < 0 then missCount = 0 end
 
     -- GearScore color (rough tiers matching GS quality feel)
     local gsColor = "|cff00ff00"
-    if gs >= 6000 then gsColor = "|cffff8000"
+    if not gs then gsColor = "|cff999999"
+    elseif gs >= 6000 then gsColor = "|cffff8000"
     elseif gs >= 5500 then gsColor = "|cffa335ee"
     elseif gs >= 5000 then gsColor = "|cff0070dd"
     elseif gs >= 4500 then gsColor = "|cff1eff00"
     else gsColor = "|cffffffff" end
 
-    panel.statIlvl:SetText(string.format("Avg iLvl  |cffffffff%.1f|r", avgIlvl))
+    panel.statIlvl:SetText(avgIlvl and string.format("Avg iLvl  |cffffffff%.1f|r", avgIlvl) or "Avg iLvl  |cff999999?|r")
 
-    panel.metricBis.value:SetText(string.format("|cff00ff00%d/%d|r", okCount, total))
+    panel.metricBis.value:SetText(string.format("|cff00ff00%d/%d|r", okCount, total) .. (unknownCount > 0 and " |cff999999?" .. unknownCount .. "|r" or ""))
     panel.metricN.value:SetText(string.format("|cffff9a3c%d|r", lowCount + altCount))
     panel.metricMiss.value:SetText(string.format("|cffff5050%d|r", missCount))
     if panel.metricGS then
-        panel.metricGS.value:SetText(gsColor .. tostring(gs) .. "|r")
+        panel.metricGS.value:SetText(gsColor .. (gs and tostring(gs) or "?") .. "|r")
     end
     if panel.barPct then
-        panel.barPct:SetText(pct .. "%")
+        panel.barPct:SetText(unknownCount > 0 and "?" or (pct .. "%"))
         local barW = panel._boxesWidth or 400
         local fill = math.max(1, math.floor(barW * (pct / 100) + 0.5))
         panel.barFill:SetWidth(fill)
@@ -944,6 +1076,7 @@ end
 local function ShowFor(unit, inspect, anchor)
     if not panel then CreatePanel() end
     state.unit, state.inspect = unit, inspect
+    state.eqCache, state.lastEq, state.guid = nil, nil, Guid(unit)
     state.tries, state.elapsed = 0, 0
     panel:ClearAllPoints()
     if anchor then
@@ -998,6 +1131,33 @@ local function HookCharacter()
     end
 end
 
+-- Observe inspect replies even if another addon also requests them. Never
+-- send a competing inspection request; the Blizzard inspect UI owns it.
+if hooksecurefunc and NotifyInspect then hooksecurefunc("NotifyInspect", NoteInspect) end
+if hooksecurefunc and ClearInspectPlayer then
+    hooksecurefunc("ClearInspectPlayer", function()
+        inspectReady, inspectRequest, inspectAt, inspectAmbiguous = nil, nil, nil, nil
+        if state.inspect then state.eqCache = nil; state.pending = true end
+    end)
+end
+local inspectObserver = CreateFrame("Frame")
+inspectObserver:RegisterEvent("INSPECT_TALENT_READY")
+inspectObserver:SetScript("OnEvent", function(self, event, replyGuid)
+    if not inspectRequest then return end
+    if type(replyGuid) == "string" and replyGuid ~= "" and replyGuid ~= inspectRequest then return end
+    if inspectAmbiguous and (not replyGuid or replyGuid == "") then
+        inspectAmbiguous = nil
+        return -- old anonymous reply; wait for a non-ambiguous one
+    end
+    inspectAmbiguous = nil
+    inspectReady, inspectAt = inspectRequest, GetTime()
+    if state.inspect and Guid(state.unit) == inspectReady and panel and panel:IsShown() then
+        state.tries, state.elapsed = 0, 0
+        state.eqCache, state.pending = nil, true
+        -- The panel retries after the settle period (0.5 seconds).
+    end
+end)
+
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, event, name)
@@ -1035,6 +1195,22 @@ SlashCmdList["GOKOXBIS"] = function(msg)
         else
             print("|cff33ff99Gokox BiS:|r target a player first.")
         end
+    elseif msg == "gear" then
+        local eq = state.lastEq
+        if not eq or not panel or not panel:IsShown() then
+            print("Gokox BiS: open your character or Inspect first, then /gbis gear.")
+            return
+        end
+        print("Gokox BiS: " .. (UnitName(state.unit) or "?") .. " actual gear diagnostics")
+        for _, slot in ipairs(AVG_SLOTS) do
+            local e = eq[slot]
+            if e then
+                local d = e.diag or {}
+                print(string.format("Slot %d: link=%s ID=%s mog=%s tip=%s tipLevel=%s -> %s", slot,
+                    tostring(d.link or "-"), tostring(d.inventory or "-"), tostring(d.appearance or "-"),
+                    tostring(d.tooltip or "-"), tostring(d.level or "-"), e.unknown and (e.reason or "?") or tostring(e.id)))
+            end
+        end
     elseif msg == "auto" then
         GokoxBiSDB.autoInspect = not GokoxBiSDB.autoInspect
         print("|cff33ff99Gokox BiS:|r panel on Inspect is now " .. (GokoxBiSDB.autoInspect and "ON" or "OFF"))
@@ -1047,5 +1223,6 @@ SlashCmdList["GOKOXBIS"] = function(msg)
         print("  /gbis target   - inspect your target")
         print("  /gbis auto     - toggle panel on Inspect")
         print("  /gbis char     - toggle panel on Character (C)")
+        print("  /gbis gear     - diagnose real vs transmog equipped IDs")
     end
 end

@@ -2,7 +2,7 @@
 -- No secure action buttons, casting, macros, target selection or protected actions.
 GokoxRotation = GokoxRotation or {}
 local R = GokoxRotation
-R.VERSION = "1.1.0"
+R.VERSION = "1.1.8"
 R.Specs = R.Specs or {}
 local C = {}; C.__index = C
 local unpack = unpack or table.unpack
@@ -57,6 +57,8 @@ function R.FeatureDB()
     if type(d.smartBurst)~="boolean" then d.smartBurst=true end
     if type(d.showKeys)~="boolean" then d.showKeys=true end
     if type(d.coach)~="boolean" then d.coach=true end
+    if type(d.equipmentCDs)~="boolean" then d.equipmentCDs=true end
+    if type(d.activeProcs)~="boolean" then d.activeProcs=true end
     return d
 end
 function R.RefreshKnown()

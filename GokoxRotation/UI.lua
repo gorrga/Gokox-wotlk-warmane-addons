@@ -1,6 +1,7 @@
 -- GokoxRotation: adjustable 3–5 passive spell icons and a smaller offensive cooldown row.
 local R=GokoxRotation
 local F,icons,small={}, {}, {}
+local dividers={}
 local events=CreateFrame("Frame")
 local panel,grip,settings,ToggleSettings,Wake,nextGlow
 local temporaryPreview=false
@@ -10,6 +11,8 @@ local layouting=false
 local currentContext
 local rolling,ghost,lastQueue,pendingCast
 local ROLL_TIME=.120
+local GLOW_SPREAD=1.15
+local COOLDOWN_GAP_SCALE=1.10
 local POLL_INTERVAL=.24
 local DIRTY_INTERVAL=.030
 local ROLL_POLL=.025
@@ -37,7 +40,7 @@ local function Saturation(b,value)
 end
 local function AnchorGlow(size)
     if not nextGlow or not icons[1] then return end
-    local margin=math.max(5,math.floor(size*.187+.5))
+    local margin=math.max(5,math.floor(size*.187+.5))*GLOW_SPREAD
     nextGlow:ClearAllPoints()
     nextGlow:SetPoint("TOPLEFT",icons[1],"TOPLEFT",-margin,margin)
     nextGlow:SetPoint("BOTTOMRIGHT",icons[1],"BOTTOMRIGHT",margin,-margin)
@@ -50,10 +53,26 @@ local function UpdateGlow(info)
     nextGlow:SetAlpha((info.delay or 0)>0 and .70 or 1)
     nextGlow:Show()
 end
+-- Subtle lower-strip halo; keep it behind the icon and timer, and
+-- never illuminate a merely ready or cooling-down item.
+local function AnchorSmallGlow(b,size)
+    if not b.activeGlow then return end
+    local margin=math.max(2,math.min(7,math.floor(size*.187+.5)))*GLOW_SPREAD
+    b.activeGlow:ClearAllPoints()
+    b.activeGlow:SetPoint("TOPLEFT",b,"TOPLEFT",-margin,margin)
+    b.activeGlow:SetPoint("BOTTOMRIGHT",b,"BOTTOMRIGHT",margin,-margin)
+end
+local function SmallGlow(b,isActive)
+    if not b.activeGlow then return end
+    if isActive then b.activeGlow:Show() else b.activeGlow:Hide() end
+end
 local function CounterSize(b,size)
     local font=b.count.GetFont and b.count:GetFont()
     local fontSize=math.max(9,math.floor(size*(b.big and .40 or .48)+.5))
     if b.count.SetFont then pcall(b.count.SetFont,b.count,font or "Fonts\\FRIZQT__.TTF",fontSize,"OUTLINE") end
+    if b.badge and b.badge.SetFont then
+        pcall(b.badge.SetFont,b.badge,font or "Fonts\\FRIZQT__.TTF",math.max(8,math.floor(size*.31+.5)),"OUTLINE")
+    end
 end
 local WHITE={.93,.94,.96};local MUTED={.58,.63,.7}
 local function Color(fs,c) fs:SetTextColor(c[1],c[2],c[3]) end
@@ -104,13 +123,17 @@ local function Tooltip(self)
     if not GameTooltip or not self.info or not self.info.id then return end
     local d=self.info
     GameTooltip:SetOwner(self,"ANCHOR_TOP")
-    if GameTooltip.SetSpellByID then
+    if d.group=="equipment" and d.slot and GameTooltip.SetInventoryItem then
+        local ok=pcall(GameTooltip.SetInventoryItem,GameTooltip,"player",d.slot)
+        if not ok then GameTooltip:SetText(d.source or R.Name(d.id) or "Equipment") end
+    elseif GameTooltip.SetSpellByID then
         local ok=pcall(GameTooltip.SetSpellByID,GameTooltip,d.id)
         if not ok then GameTooltip:SetText(R.Name(d.id) or ("Spell "..d.id)) end
     elseif GameTooltip.SetHyperlink then
         local ok=pcall(GameTooltip.SetHyperlink,GameTooltip,"spell:"..d.id)
         if not ok then GameTooltip:SetText(R.Name(d.id) or ("Spell "..d.id)) end
     else GameTooltip:SetText(R.Name(d.id) or ("Spell "..d.id)) end
+    if d.source and d.source~="" then GameTooltip:AddLine(d.source,.88,.74,.40,true) end
     if d.reason and d.reason~="" then GameTooltip:AddLine(d.reason, .8,.85,.92,true) end
     if d.modeLine then GameTooltip:AddLine(d.modeLine,.66,.71,.78,true) end
     if d.forecast then GameTooltip:AddLine("Forecast — changes with actual procs, resources and successful casts.",.66,.71,.78,true) end
@@ -127,6 +150,12 @@ local function Icon(parent,big)
     b:SetScript("OnEnter",Tooltip);b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
     b:SetScript("OnMouseUp",function(_,button) if button=="RightButton" and ToggleSettings then ToggleSettings() end end)
     b.big=big
+    if not big then
+        local glow=b:CreateTexture(nil,"BACKGROUND")
+        glow:SetTexture("Interface\\AddOns\\GokoxRotation\\Media\\NextGlow")
+        glow:SetBlendMode("ADD");glow:SetAlpha(.55);glow:Hide()
+        b.activeGlow=glow
+    end
     local texture=b:CreateTexture(nil,"ARTWORK")
     texture:SetPoint("TOPLEFT",1.5,-1.5);texture:SetPoint("BOTTOMRIGHT",-1.5,1.5)
     texture:SetTexCoord(.07,.93,.07,.93)
@@ -148,7 +177,13 @@ local function Icon(parent,big)
     labelLayer:SetFrameLevel(level+3)
     local count=labelLayer:CreateFontString(nil,"OVERLAY","GameFontHighlight")
     count:SetPoint("CENTER",0,0);count:SetText("");count:SetShadowColor(0,0,0,1);count:SetShadowOffset(1,-1)
-    b.count=count;CounterSize(b,R.InitDB().size)
+    b.count=count
+    if not big then
+        local badge=labelLayer:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+        badge:SetPoint("TOPRIGHT",-2,-1);badge:SetText("");badge:SetShadowColor(0,0,0,1)
+        badge:SetShadowOffset(1,-1);Color(badge,GOLD);b.badge=badge
+    end
+    CounterSize(b,R.InitDB().size)
     if big then
         local key=labelLayer:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
         key:SetPoint("TOPLEFT",3,-3);key:SetText("");key:SetShadowColor(0,0,0,1)
@@ -211,7 +246,45 @@ local function Helpers(b,c,info,current)
         b.sweep:Show()
     else b.sweep:Hide();b.sweepStart=nil;b.sweepDuration=nil end
 end
+local function GearIcon(b,d)
+    local status,txt,color,alpha,grey
+    local active=d.active or 0
+    if active>0 then
+        color=GOLD;alpha=1
+        txt=d.stackMode and tostring(d.stacks or 1) or active<math.huge and timeText(active) or ""
+        status=(d.target and "Target stacks" or "Active")..(d.stackMode and (": "..(d.stacks or 1).." stacks") or "")
+        if active<math.huge then status=status.." | Remaining: "..timeText(active).."s" end
+        if not d.stackMode and (d.stacks or 0)>1 then status=status.." | "..d.stacks.." stacks" end
+        if d.group=="equipment" and (d.cooldown or 0)>.15 then status=status..(d.estimated and " | Estimated ICD: " or " | Cooldown: ")..timeText(d.cooldown) end
+    elseif (d.cooldown or 0)>.15 then
+        color=SILVER;txt=timeText(d.cooldown);status=(d.estimated and "Estimated internal cooldown: " or "Cooldown: ")..txt;alpha=.55;grey=true
+    elseif d.passive then
+        color=SLATE;txt=d.standby and d.stackMode and "0" or "";alpha=.60;grey=true
+        status=d.noProc and "No tracked timed effect" or d.knownICD and "Estimated internal cooldown elapsed; waiting for random proc" or "Waiting for proc"
+    elseif d.available then
+        color=GREEN;txt="";status="Ready";alpha=1
+    else
+        color=SLATE;txt="?";status="Cooldown unavailable or item disabled";alpha=.5;grey=true
+    end
+    if (d.weaponCopies or 0)>1 then status=status.." | "..d.weaponCopies.." equipped weapons" end
+    if (d.activeCopies or 0)>1 then
+        status=status.." | "..d.activeCopies.." active copies (timer: longest remaining)"
+    end
+    if b.badge then
+        local double=d.id==59620 and (d.activeCopies or 0)>1 and active>0
+        b.badge:SetText(double and "×"..d.activeCopies or "")
+        b.count:ClearAllPoints()
+        if double then b.count:SetPoint("BOTTOM",0,2) else b.count:SetPoint("CENTER",0,0) end
+    end
+    b.info={id=d.id,group=d.group,item=d.item,slot=d.slot,source=d.source,status=status,reason=d.reason,active=active,passive=d.passive,estimated=d.estimated}
+    b.texture:SetTexture(d.icon or R.Icon(d.id));b.texture:SetVertexColor(1,1,1,alpha)
+    Saturation(b,grey==true);TintBorder(b,color,1)
+    SmallGlow(b,active>0)
+    b.count:SetText(txt);Color(b.count,active>0 and TIMER or d.estimated and GOLD or d.passive and MUTED or txt=="?" and MUTED or TIMER);b:Show()
+end
 local function CDIcon(b,c,d)
+    if d.group=="equipment" or d.group=="proc" then GearIcon(b,d);return end
+    if b.badge then b.badge:SetText("");b.count:ClearAllPoints();b.count:SetPoint("CENTER",0,0) end
     local cooldown=c:CD(d.id)
     local active=0;local estimated=false
     if d.aura then active=c:Buff(d.aura)
@@ -228,10 +301,11 @@ local function CDIcon(b,c,d)
         if allow==false then color={.85,.55,.20};txt="H";status="Hold: "..tostring(why or "Waiting for burst window");alpha=.75
         else color=GREEN;txt="";status="Ready";alpha=1 end
     else color=SLATE;txt=timeText(cooldown);status="Cooldown: "..txt;alpha=.55 end
-    b.info={id=d.id,status=status,reason="Offensive cooldown; follow the encounter’s timing."}
+    b.info={id=d.id,group="class",status=status,reason="Offensive cooldown; follow the encounter’s timing."}
     b.texture:SetTexture(R.Icon(d.id));b.texture:SetVertexColor(1,1,1,alpha)
     Saturation(b,cooldown>.15 and active<=0)
     TintBorder(b,cooldown>.15 and active<=0 and SILVER or color,1)
+    SmallGlow(b,active>0 and not estimated)
     b.count:SetText(txt);Color(b.count,active>0 and GOLD or txt=="H" and GOLD or TIMER);b:Show()
 end
 -- The live queue is updated first. These helpers animate only its presentation.
@@ -318,33 +392,68 @@ local function OnSuccessfulCast(name)
         pendingCast={from=CopyQueue(lastQueue),at=Clock()}
     else pendingCast=nil end
 end
-local function Layout(n)
+local function Layout(n,groups)
     if not panel or layouting then return end
     layouting=true
-    StopRoll();pendingCast=nil
     local d=R.InitDB();local size=d.size;local gap=4;local pad=5
-    local count=d.queueSize
-    local sub=math.floor(size*.55+.5);local h=pad*2+size+(n>0 and (sub+gap) or 0)
-    local w=QueueWidth(size,count)
-    if n>0 then w=math.max(w,pad*2+n*sub+gap*(n-1)) end
-    panel:SetMinResize(QueueWidth(28,count),42);panel:SetMaxResize(QueueWidth(76,count)+8,155)
+    local stripGap=gap*COOLDOWN_GAP_SCALE;local groupGap=7*COOLDOWN_GAP_SCALE
+    local count=d.queueSize;local w=QueueWidth(size,count)
+    local topChanged=F.layoutSize~=size or F.queueCount~=count
+    if topChanged then StopRoll();pendingCast=nil end
+    groups=groups or F.layoutGroups or {}
+    local sub=math.floor(size*.55+.5)
+    local x,row,previous=pad,1,nil
+    local positions,lines={},{}
+    for i=1,n do
+        local group=groups[i] or "class"
+        local split=previous and previous~=group
+        local proposed=x+(split and groupGap or 0)
+        if proposed+sub>w-pad+.1 and x>pad then
+            row=row+1;x=pad;split=false
+        elseif split then
+            lines[#lines+1]={x=x+(groupGap-5)*.5,row=row};x=proposed
+        end
+        positions[i]={x=x,row=row};x=x+sub+stripGap;previous=group
+    end
+    local h=pad*2+size+(n>0 and row*(sub+stripGap) or 0)
+    -- The five large icons never move when transient procs come/go. Keep the
+    -- panel top-left fixed when the lower strip wraps to a different height.
+    local left,top
+    if not topChanged and not F.resizing and F.layoutHeight~=h then
+        left=panel:GetLeft();top=panel:GetTop()
+    end
+    panel:SetMinResize(QueueWidth(28,count),42);panel:SetMaxResize(QueueWidth(76,count)+8,math.max(155,h))
     panel:SetSize(w,h)
-    for i,b in ipairs(icons) do
-        if i<=count then
-            b:ClearAllPoints();b:SetSize(size,size);b:SetPoint("TOPLEFT",pad+(i-1)*(size+gap),-pad)
-            b.texture:SetTexCoord(.07,.93,.07,.93);b.border:SetTexCoord(0,1,0,1)
-            b:SetAlpha(1);b.count:Show();if b.key then b.key:Show() end
-            CounterSize(b,size);b:Show()
-        else b.info=nil;b:Hide() end
+    if type(left)=="number" and type(top)=="number" then
+        panel:ClearAllPoints();panel:SetPoint("TOPLEFT",UIParent,"BOTTOMLEFT",left,top)
+    end
+    if topChanged then
+        for i,b in ipairs(icons) do
+            if i<=count then
+                b:ClearAllPoints();b:SetSize(size,size);b:SetPoint("TOPLEFT",pad+(i-1)*(size+gap),-pad)
+                b.texture:SetTexCoord(.07,.93,.07,.93);b.border:SetTexCoord(0,1,0,1)
+                b:SetAlpha(1);b.count:Show();if b.key then b.key:Show() end
+                CounterSize(b,size);b:Show()
+            else b.info=nil;b:Hide() end
+        end
+        AnchorGlow(size)
     end
     for i=1,n do
         if not small[i] then small[i]=Icon(panel,false) end
-        local b=small[i];b:ClearAllPoints();b:SetSize(sub,sub);b:SetPoint("TOPLEFT",pad+(i-1)*(sub+gap),-(pad+size+gap));CounterSize(b,sub)
+        local b=small[i];local pos=positions[i]
+        b:ClearAllPoints();b:SetSize(sub,sub);b:SetPoint("TOPLEFT",pos.x,-(pad+size+stripGap+(pos.row-1)*(sub+stripGap)));CounterSize(b,sub);AnchorSmallGlow(b,sub)
     end
-    for i=n+1,#small do small[i]:Hide() end
-    AnchorGlow(size)
+    for i=n+1,#small do small[i].info=nil;SmallGlow(small[i],false);small[i]:Hide() end
+    for i,line in ipairs(lines) do
+        if not dividers[i] then
+            dividers[i]=panel:CreateTexture(nil,"BACKGROUND");dividers[i]:SetTexture(.36,.40,.46,.9)
+        end
+        local v=dividers[i];v:ClearAllPoints();v:SetPoint("TOPLEFT",line.x,-(pad+size+stripGap+(line.row-1)*(sub+stripGap)+2));v:SetSize(1,sub-4);v:Show()
+    end
+    for i=#lines+1,#dividers do dividers[i]:Hide() end
     UpdateMovementState()
-    F.layoutCount=n;F.queueCount=count
+    F.layoutCount=n;F.queueCount=count;F.layoutSize=size;F.layoutHeight=h
+    F.layoutGroups=groups;F.layoutSignature=table.concat(groups,",")
     layouting=false
 end
 local function Create()
@@ -389,6 +498,7 @@ end
 local function StopTick()
     StopRoll();pendingCast=nil;lastQueue=nil;dirtyAt=nil;nextPoll=0
     if nextGlow then nextGlow:Hide() end
+    for _,b in ipairs(small) do SmallGlow(b,false) end
     CancelMotion()
     if panel then panel:SetScript("OnUpdate",nil);panel:Hide() end
     if settings then settings:Hide() end
@@ -429,7 +539,7 @@ local function CreateSettings()
     if settings then return end
     settings=CreateFrame("Frame","GokoxRotationSettings",UIParent)
     settings:SetFrameStrata("DIALOG");settings:SetClampedToScreen(true);settings:EnableMouse(true)
-    settings:SetSize(218,300);settings:SetPoint("TOPLEFT",panel,"BOTTOMLEFT",0,-4)
+    settings:SetSize(218,365);settings:SetPoint("TOPLEFT",panel,"BOTTOMLEFT",0,-4)
     Paint(settings,.025,.032,.045,.96,.31,.35,.43,1)
     local title=settings:CreateFontString(nil,"OVERLAY","GameFontNormalSmall");title:SetPoint("TOPLEFT",9,-8);title:SetText("Rotation display");Color(title,GOLD)
     local status=settings:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
@@ -469,12 +579,16 @@ local function CreateSettings()
         local vis=R.InitDB().visibility
         featureButtons[5].label:SetText("Visibility: "..({always="Always",combat="Combat only",target="Hostile target"})[vis])
         featureButtons[6].label:SetText("Spell queue: "..QueueCount().." icons")
+        featureButtons[7].label:SetText("Equipment CDs: "..(d.equipmentCDs and "On" or "Off"))
+        featureButtons[8].label:SetText("Gear procs: "..(d.activeProcs and "On" or "Off"))
         Color(featureButtons[1].label,d.aoeMode=="single" and MUTED or GREEN)
         Color(featureButtons[2].label,d.smartBurst and GREEN or MUTED)
         Color(featureButtons[3].label,d.showKeys and GREEN or MUTED)
         Color(featureButtons[4].label,d.coach and GREEN or MUTED)
         Color(featureButtons[5].label,GREEN)
         Color(featureButtons[6].label,MovementLocked() and MUTED or GREEN)
+        Color(featureButtons[7].label,d.equipmentCDs and GREEN or MUTED)
+        Color(featureButtons[8].label,d.activeProcs and GREEN or MUTED)
     end
     local function FeatureButton(i,action)
         local button=CreateFrame("Button",nil,settings)
@@ -502,6 +616,12 @@ local function CreateSettings()
         d.queueSize=d.queueSize==5 and 3 or d.queueSize+1
         if panel then Layout(F.layoutCount or 0) end
     end)
+    FeatureButton(7,function(d) d.equipmentCDs=not d.equipmentCDs end)
+    FeatureButton(8,function(d) d.activeProcs=not d.activeProcs end)
+    local gearStatus=settings:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
+    gearStatus:SetPoint("TOPLEFT",11,-306);gearStatus:SetWidth(196);gearStatus:SetJustifyH("LEFT")
+    gearStatus:SetTextColor(.63,.70,.78)
+    settings.gearStatus=gearStatus
     settings.updateFeatures=RefreshFeatureLabels
     settings.featureButtons=featureButtons
     RefreshFeatureLabels()
@@ -570,9 +690,20 @@ local function Refresh()
             or c.aoeMode=="aoe" and "AoE (forced)"
             or ("Auto: "..(c.aoe and "AoE" or "Single target").." / "..tostring(c.enemyCount).." recent enemy contacts")
     end
-    local cds={}
-    if c then for _,d in ipairs(R.GetCooldownStrip(data)) do if c:Known(d.id) then cds[#cds+1]=d end end end
-    if F.layoutCount~=#cds or F.queueCount~=QueueCount() then Layout(#cds) end
+    local cds,groups={},{}
+    if c then
+        for _,d in ipairs(R.GetCooldownStrip(data)) do
+            if c:Known(d.id) then cds[#cds+1]=d;groups[#groups+1]="class" end
+        end
+        if R.Gear then
+            local db=R.FeatureDB();local items,procs=R.Gear.Collect(c,db.equipmentCDs,db.activeProcs)
+            for _,d in ipairs(items) do cds[#cds+1]=d;groups[#groups+1]="equipment" end
+            for _,d in ipairs(procs) do cds[#cds+1]=d;groups[#groups+1]="proc" end
+            if settings and settings.gearStatus then settings.gearStatus:SetText(R.Gear.Status()) end
+        end
+    end
+    local signature=table.concat(groups,",")
+    if F.layoutCount~=#cds or F.queueCount~=QueueCount() or F.layoutSignature~=signature then Layout(#cds,groups) end
     local t=Clock()
     -- A proc, miss, target/aura change or any reordered prediction always
     -- supersedes an animation immediately. Never wait for the animation to end.
@@ -628,7 +759,7 @@ function R.RefreshUI() Wake() end
 -- registered; no combat log, cooldown, rune, spellbook or aura processing.
 local liveEvents={"GLYPH_ADDED","GLYPH_REMOVED","GLYPH_UPDATED",
     "PLAYER_REGEN_DISABLED","PLAYER_TARGET_CHANGED","PLAYER_DEAD","PLAYER_ALIVE","PLAYER_UNGHOST",
-    "PLAYER_EQUIPMENT_CHANGED","UNIT_SPELLCAST_SUCCEEDED","COMBAT_LOG_EVENT_UNFILTERED",
+    "PLAYER_EQUIPMENT_CHANGED","UNIT_INVENTORY_CHANGED","GET_ITEM_INFO_RECEIVED","BAG_UPDATE_COOLDOWN","UNIT_SPELLCAST_SUCCEEDED","COMBAT_LOG_EVENT_UNFILTERED",
     "SPELL_UPDATE_COOLDOWN","RUNE_POWER_UPDATE","RUNE_TYPE_UPDATE","UNIT_AURA",
     "UNIT_MANA","UNIT_RAGE","UNIT_RUNIC_POWER","UNIT_ENERGY","UNIT_POWER","UNIT_HEALTH","UNIT_MAXHEALTH",
     "UNIT_SPELLCAST_START","UNIT_SPELLCAST_STOP","UNIT_SPELLCAST_FAILED","UNIT_SPELLCAST_INTERRUPTED",
@@ -693,7 +824,7 @@ local function OnEvent(_,event,...)
         StopRoll();pendingCast=nil;lastQueue=nil
         if R.Area and R.Area.Reset then R.Area.Reset() end
         if R.Burst and R.Burst.Reset then R.Burst.Reset() end
-        if event=="PLAYER_ENTERING_WORLD" then enteredWorld=true end
+        if event=="PLAYER_ENTERING_WORLD" then enteredWorld=true;if R.Gear then R.Gear.Invalidate() end end
         DetectSpec();Wake();MaybeSetup()
         if event=="PLAYER_LOGIN" or event=="PLAYER_ENTERING_WORLD" or event=="ACTIVE_TALENT_GROUP_CHANGED" then
             BeginDetectionRetry()
@@ -725,7 +856,10 @@ local function OnEvent(_,event,...)
         if R.Minimap then R.Minimap.Update() end
         if R.ActiveSpec() or preview then Wake() end
         MaybeSetup()
-    elseif event=="PLAYER_EQUIPMENT_CHANGED" then R.RefreshEquipment();Wake()
+    elseif event=="PLAYER_EQUIPMENT_CHANGED" then R.RefreshEquipment();if R.Gear then R.Gear.Invalidate() end;Wake()
+    elseif event=="UNIT_INVENTORY_CHANGED" and a[1]=="player" then if R.Gear then R.Gear.Invalidate() end;MarkDirty()
+    elseif event=="GET_ITEM_INFO_RECEIVED" then if R.Gear then R.Gear.Invalidate() end;MarkDirty()
+    elseif event=="BAG_UPDATE_COOLDOWN" then MarkDirty()
     elseif event=="PLAYER_TARGET_CHANGED" or event=="PLAYER_DEAD" or event=="PLAYER_ALIVE" or event=="PLAYER_UNGHOST" then
         StopRoll();pendingCast=nil;lastQueue=nil
         if event~="PLAYER_TARGET_CHANGED" then
@@ -800,9 +934,9 @@ SlashCmdList.GOKOXROTATION=function(msg)
         if R.Area and R.Area.Reset then R.Area.Reset() end
         if settings and settings.updateFeatures then settings.updateFeatures() end
         Wake();Print("AoE mode: "..f.aoeMode)
-    elseif msg=="burst" or msg=="keys" or msg=="coach" or msg:match("^burst%s+") or msg:match("^keys%s+") or msg:match("^coach%s+") then
+    elseif msg=="burst" or msg=="keys" or msg=="coach" or msg=="equipment" or msg=="procs" or msg:match("^burst%s+") or msg:match("^keys%s+") or msg:match("^coach%s+") or msg:match("^equipment%s+") or msg:match("^procs%s+") then
         local feature,arg=msg:match("^(%S+)%s*(%S*)$")
-        local f=R.FeatureDB();local key=feature=="burst" and "smartBurst" or feature=="coach" and "coach" or "showKeys"
+        local f=R.FeatureDB();local key=({burst="smartBurst",coach="coach",keys="showKeys",equipment="equipmentCDs",procs="activeProcs"})[feature]
         if arg=="on" then f[key]=true elseif arg=="off" then f[key]=false
         elseif arg=="" then f[key]=not f[key] else Print("/grot "..feature.." on | off");return end
         if key=="showKeys" and f[key] and R.RefreshBindings then R.RefreshBindings() end
@@ -833,11 +967,16 @@ SlashCmdList.GOKOXROTATION=function(msg)
         d.minimapHidden=not d.minimapHidden
         if R.Minimap then R.Minimap.Update() end
         Print(d.minimapHidden and "Minimap icon hidden. /grot minimap to restore." or "Minimap icon shown.")
+    elseif msg=="gear" then
+        if R.Gear then
+            for _,line in ipairs(R.Gear.Diagnostics(R.MakeContext())) do Print(line) end
+            Wake()
+        else Print("Gear module not loaded; replace all seven addon folders.") end
     elseif msg=="report" then if not R.Coach or not R.Coach.ShowLast() then Print("No boss report saved yet.") end
     elseif msg=="status" then DetectSpec();Wake();Print(R.DebugStatus())
-    elseif msg=="help" then Print("/grot minimap | status | options | queue 3/4/5 | visibility always/combat/target | coach on/off | report | aoe auto/single/aoe | burst on/off | keys on/off | opacity | show | hide | preview | lock | unlock | reset | combat")
+    elseif msg=="help" then Print("/grot minimap | status | options | queue 3/4/5 | visibility always/combat/target | coach on/off | equipment on/off | procs on/off | gear | report | aoe auto/single/aoe | burst on/off | keys on/off | opacity | show | hide | preview | lock | unlock | reset | combat")
     else d.enabled=not d.enabled;if not d.enabled then preview=false end;Wake();Print(d.enabled and "Enabled." or "Disabled.") end
 end
 -- Tests may inspect the passive frame state; no action execution is exposed.
 R.UI={Refresh=Refresh,Wake=Wake,IsRolling=function() return rolling~=nil end,GetGhost=function() return ghost end,GetPanel=function() return panel end,GetContext=function() return currentContext end,
-    GetIcons=function() return icons,small end,GetSettings=function() return settings end,GetGrip=function() return grip end,GetGlow=function() return nextGlow end,MovementLocked=MovementLocked,PreviewActive=function() return preview and not temporaryPreview end}
+    GetIcons=function() return icons,small end,GetDividers=function() return dividers end,GetSettings=function() return settings end,GetGrip=function() return grip end,GetGlow=function() return nextGlow end,MovementLocked=MovementLocked,PreviewActive=function() return preview and not temporaryPreview end}

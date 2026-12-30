@@ -1,0 +1,9 @@
+## Interface: 30300
+## Title: |cff00ccffGokox|r Alts
+## Notes: Lightweight account-wide character snapshots. /galts
+## Author: Gokox
+## Version: 1.0.1
+## SavedVariables: GokoxAltsDB
+
+Data.lua
+UI.lua

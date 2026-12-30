@@ -1,5 +1,5 @@
 --[[
-  Gokox Loot History 2.2  –  WoW 3.3.5a (WotLK / Warmane)
+  Gokox Loot History 2.5  –  WoW 3.3.5a (WotLK / Warmane)
   Records epic and legendary loot while in a party or raid.
   Uses GBT_BIS from GokoxBiSTracker when that addon is loaded.
   History is kept in SavedVariables and stays viewable after leaving the group.
@@ -7,7 +7,7 @@
 ]]
 
 local ADDON = "GokoxLootHistory"
-local VERSION = "2.2"
+local VERSION = "2.5"
 local FILTER_ALL = "ALL"
 local db
 local isActive = false
@@ -432,49 +432,51 @@ local TREE_SPECS = {
     WARRIOR     = { "Arms", "Fury", "Protection" },
 }
 
-local function GetWhoNeeds(itemId)
-    local results = {}
-    if not GBT_BIS or not itemId then return results end
-
-    for class, specs in pairs(GBT_BIS) do
-        for spec, list in pairs(specs) do
-            for _, entry in ipairs(list) do
-                if entry.id == itemId then
-                    table.insert(results, {
-                        class  = class,
-                        spec   = spec,
-                        status = "BiS",
-                        slot   = entry.slot,
-                        src    = entry.src or "",
-                    })
-                elseif entry.alt then
-                    for _, altId in ipairs(entry.alt) do
-                        if altId == itemId then
-                            table.insert(results, {
-                                class  = class,
-                                spec   = spec,
-                                status = "ALT",
-                                slot   = entry.slot,
-                                src    = entry.src or "",
-                            })
-                            break
-                        end
-                    end
-                end
-            end
-        end
-    end
-    return results
+-- ICC Mark of Sanctification IDs and class masks, checked against the
+-- AzerothCore 3.3.5a item_template (normal/heroic are distinct item IDs).
+-- Tier 10 264 IDs 51125-51219 and 277 IDs 51220-51314 are the 95
+-- contiguous Sanctified armor pieces at each level. Never infer by name.
+local TOKEN_FAMILY = {
+    WARRIOR="protector", HUNTER="protector", SHAMAN="protector",
+    PALADIN="conqueror", PRIEST="conqueror", WARLOCK="conqueror",
+    ROGUE="vanquisher", DEATHKNIGHT="vanquisher", MAGE="vanquisher", DRUID="vanquisher",
+}
+local MARKS = {
+    [52025]={family="vanquisher",heroic=false},
+    [52026]={family="protector",heroic=false},
+    [52027]={family="conqueror",heroic=false},
+    [52028]={family="vanquisher",heroic=true},
+    [52029]={family="protector",heroic=true},
+    [52030]={family="conqueror",heroic=true},
+}
+local function Tier10Rank(id)
+    if type(id)~="number" then return nil end
+    if id>=51125 and id<=51219 then return 264 end
+    if id>=51220 and id<=51314 then return 277 end
 end
 
+-- Marks are relevant only to the active character's class and the actual
+-- tier pieces in that spec's BiS/ALT list. Heroic marks can upgrade 264
+-- tier into 277 BiS; normal marks are the prerequisite for that upgrade.
 local function SpecStatusForItem(itemId, class, spec)
-    if not itemId or not class or not spec then return nil end
-    local who = GetWhoNeeds(itemId)
+    local list = GBT_BIS and class and spec and GBT_BIS[class] and GBT_BIS[class][spec]
+    if not itemId or not list then return nil end
+    local token=MARKS[itemId]
+    if token and TOKEN_FAMILY[class]~=token.family then return nil end
     local sawAlt = false
-    for _, w in ipairs(who) do
-        if w.class == class and w.spec == spec then
-            if w.status == "BiS" then return "BiS" end
-            if w.status == "ALT" then sawAlt = true end
+    for _, entry in ipairs(list) do
+        if entry.id == itemId then return "BiS" end
+        if token then
+            local rank=Tier10Rank(entry.id)
+            if token.heroic and rank==277 or not token.heroic and rank==264 then return "BiS" end
+            if not token.heroic and rank==277 then sawAlt=true end
+        end
+        for _, altId in ipairs(entry.alt or {}) do
+            if altId == itemId then sawAlt = true end
+            if token then
+                local rank=Tier10Rank(altId)
+                if rank==277 or not token.heroic and rank==264 then sawAlt=true end
+            end
         end
     end
     if sawAlt then return "ALT" end
@@ -544,12 +546,13 @@ local function ClearManualSpec()
     if not db or not db.options then return end
     db.options.manualSpec = nil
     db.options.manualClass = nil
+    db.options.manualOwner = nil
 end
 
 local function GetDisplayClassSpec()
     local class = GetCurrentClass()
     local spec
-    if db and db.options and db.options.manualSpec and (not db.options.manualClass or db.options.manualClass == class) then
+    if db and db.options and db.options.manualSpec and db.options.manualOwner == CharKey() and db.options.manualClass == class then
         spec = db.options.manualSpec
     else
         spec = GetAutoSpec() or "?"
@@ -557,23 +560,16 @@ local function GetDisplayClassSpec()
     return class, spec
 end
 
+-- Raid owner selection only changes the archive being viewed. BiS and ALT
+-- always use the logged-in character's own class/spec (or an explicit
+-- same-character Spec preview). Never use an archived alt's profile.
 local function GetFilterClassSpec()
-    EnsureCharacterFilter()
-    if not characterFilter or characterFilter == FILTER_ALL or characterFilter == PlayerName() then
-        return GetDisplayClassSpec()
-    end
-    local profile = db and db.characters and db.characters[characterFilter]
-    if profile and profile.class and profile.spec then
-        return profile.class, profile.spec
-    end
-    if db and db.raids then
-        for _, raid in pairs(db.raids) do
-            if SessionOwner(raid) == characterFilter and raid.class and raid.spec then
-                return raid.class, raid.spec
-            end
-        end
-    end
     return GetDisplayClassSpec()
+end
+
+function GokoxLootHistory_ItemStatus(itemId)
+    local class, spec = GetFilterClassSpec()
+    return SpecStatusForItem(itemId, class, spec)
 end
 
 local specRetry = { pending = false, elapsed = 0, tries = 0 }
@@ -651,12 +647,14 @@ local function InitDB()
     if not db.raids then db.raids = {} end
     if not db.nextRaidId then db.nextRaidId = 1 end
     if not db.options then db.options = { autoTrack = true, showMinimap = true } end
+    if db.options.manualOwner ~= CharKey() then ClearManualSpec() end
     if db.options.autoTrack == nil then db.options.autoTrack = true end
     if not db.colWidths then db.colWidths = {} end
     if not db.characters then db.characters = {} end
     if not db.activeSessionByChar then db.activeSessionByChar = {} end
     if not db.lastLeftAtByChar then db.lastLeftAtByChar = {} end
     if not db.options.characterFilterByChar then db.options.characterFilterByChar = {} end
+    if type(db.options.mineOnlyByChar) ~= "table" then db.options.mineOnlyByChar = {} end
     NormalizeRaids()
     RememberPlayerProfile(nil)
     if LoadColWidths then LoadColWidths() end
@@ -888,24 +886,47 @@ local function UpgradeSessionZone(raid)
 end
 
 local function ClassStatusForItem(itemId, class, spec)
-    local st = SpecStatusForItem(itemId, class, spec)
-    if st then return st end
-    if not GBT_BIS or not itemId or not class then return nil end
-    local specs = GBT_BIS[class]
-    if not specs then return nil end
-    for otherSpec, list in pairs(specs) do
-        if otherSpec ~= spec then
-            for _, entry in ipairs(list) do
-                if entry.id == itemId then return "N" end
-                if entry.alt then
-                    for _, altId in ipairs(entry.alt) do
-                        if altId == itemId then return "N" end
-                    end
-                end
-            end
+    -- Other specs/classes must not affect this character's loot assessment.
+    return SpecStatusForItem(itemId, class, spec)
+end
+
+-- Winner filtering is separate from the raid owner and BiS/ALT filters.
+-- "Mine" means the selected recorded character, or all played characters
+-- if the character dropdown is set to All Characters. Never mutate history.
+local function MineOnly()
+    return db and db.options and db.options.mineOnlyByChar and db.options.mineOnlyByChar[CharKey()] == true
+end
+
+local function MineWinnerSet()
+    if not MineOnly() then return nil end
+    EnsureCharacterFilter()
+    local names = {}
+    if characterFilter == FILTER_ALL then
+        for _, name in ipairs(GetPlayedCharacters()) do
+            local key = NormalizeCharName(name)
+            if key then names[key:lower()] = true end
         end
+    else
+        local key = NormalizeCharName(characterFilter or PlayerName())
+        if key then names[key:lower()] = true end
     end
-    return nil
+    return names
+end
+
+local function EntryMatchesWinner(entry, names)
+    if not names then return true end
+    local winner = entry and NormalizeCharName(Trim(entry.winner))
+    return winner and names[winner:lower()] == true or false
+end
+
+function GokoxLootHistory_SetMineOnly(enabled)
+    if not db then InitDB() end
+    db.options.mineOnlyByChar[CharKey()] = enabled == true
+    if mainFrame and mainFrame:IsShown() then RefreshUI() end
+end
+
+function GokoxLootHistory_GetMineOnly()
+    return MineOnly() == true
 end
 
 local function EntryMatchesStatus(entry, class, spec)
@@ -929,12 +950,13 @@ function GokoxLootHistory_CountVisible()
     if not db then return 0 end
     EnsureCharacterFilter()
     local class, spec = GetFilterClassSpec()
+    local mineWinners = MineWinnerSet()
     local raid = selectedRaidId and db.raids[selectedRaidId]
     local n = 0
     local function consider(r)
         if not RaidShownForFilter(r) then return end
         for _, entry in ipairs(r.loot or {}) do
-            if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
+            if EntryVisible(entry) and EntryMatchesWinner(entry, mineWinners) and EntryMatchesStatus(entry, class, spec) then
                 n = n + 1
             end
         end
@@ -1208,16 +1230,9 @@ local function AddLootEntry(winner, itemLink, itemId, quality, isTest)
     table.insert(r.loot, entry)
     UpgradeSessionZone(r)
 
-    local who = GetWhoNeeds(itemId)
-    local bisCount, altCount = 0, 0
-    for _, w in ipairs(who) do
-        if w.status == "BiS" then bisCount = bisCount + 1
-        elseif w.status == "ALT" then altCount = altCount + 1 end
-    end
-    local extra = ""
-    if bisCount > 0 or altCount > 0 then
-        extra = string.format("  |cff00ff00BiS:%d|r  |cff66bbffALT:%d|r", bisCount, altCount)
-    end
+    local classNow, specNow = GetFilterClassSpec()
+    local status = SpecStatusForItem(itemId, classNow, specNow)
+    local extra = status == "BiS" and "  |cff00ff00BiS|r" or status == "ALT" and "  |cff66bbffALT|r" or ""
     Print(string.format("%s → %s%s", winner, itemLink or ("item:" .. tostring(itemId)), extra))
     return entry
 end
@@ -1543,6 +1558,15 @@ function RefreshUI()
 
     local headerClass, headerSpec = GetDisplayClassSpec()
     local class, spec = GetFilterClassSpec()
+    local mineWinners = MineWinnerSet()
+    if mainFrame.headerLabels and mainFrame.headerLabels.status then
+        local short = ({["Beast Mastery"]="BM",["Marksmanship"]="MM",["Retribution"]="Ret",["Protection"]="Prot",
+            ["Restoration"]="Resto",["Discipline"]="Disc",["Enhancement"]="Enh",["Affliction"]="Aff",
+            ["Demonology"]="Demo",["Destruction"]="Destro",["Blood Tank"]="Blood",["Feral DPS"]="Feral",
+            ["Feral Tank"]="Bear",["Assassination"]="Assa",["Subtlety"]="Sub",["Elemental"]="Ele",
+            ["Survival"]="SV",["Balance"]="Balance"})[spec] or spec or "?"
+        mainFrame.headerLabels.status:SetText("|cffe0b45a" .. "BiS: " .. short .. "|r")
+    end
     if mainFrame.specText then
         local specColor = ClassColorCode(headerClass)
         mainFrame.specText:SetText("|cffe8edf5" .. (PlayerName() or "") .. "|r  " .. specColor .. (headerSpec or "?") .. "|r")
@@ -1553,7 +1577,7 @@ function RefreshUI()
         Paint(mainFrame.statusPill, 0.09, 0.11, 0.15, 0.95, r, g, b, 0.9)
     end
     if mainFrame.specBtn and mainFrame.specBtn.label then
-        if db.options.manualSpec then
+        if db.options.manualSpec and db.options.manualOwner == CharKey() then
             mainFrame.specBtn.label:SetText("Spec*")
         else
             mainFrame.specBtn.label:SetText("Spec")
@@ -1570,7 +1594,7 @@ function RefreshUI()
     if raid then DisplayZone(raid) end
     if raid and raid.loot then
         for _, entry in ipairs(raid.loot) do
-            if EntryVisible(entry) then
+            if EntryVisible(entry) and EntryMatchesWinner(entry, mineWinners) then
                 lootCount = lootCount + 1
                 local st = SpecStatusForItem(entry.id, class, spec)
                 if st == "BiS" then bisMatches = bisMatches + 1
@@ -1581,7 +1605,7 @@ function RefreshUI()
         for _, r in pairs(db.raids) do
             if RaidShownForFilter(r) then
                 for _, entry in ipairs(r.loot or {}) do
-                    if EntryVisible(entry) then
+                    if EntryVisible(entry) and EntryMatchesWinner(entry, mineWinners) then
                         lootCount = lootCount + 1
                     end
                 end
@@ -1616,6 +1640,14 @@ function RefreshUI()
         end
     end
 
+    if mainFrame.mineBtn then
+        if MineOnly() then
+            Paint(mainFrame.mineBtn, 0.10, 0.22, 0.20, 0.98, 0.28, 0.72, 0.58, 0.95)
+        else
+            Paint(mainFrame.mineBtn, 0.09, 0.11, 0.15, 0.95, 0.22, 0.25, 0.32, 0.95)
+        end
+    end
+
     FitColumnsToList()
     local layout = ColumnLayout()
     if mainFrame.LayoutHeader then mainFrame.LayoutHeader(layout) end
@@ -1625,7 +1657,7 @@ function RefreshUI()
     local shown = 0
     if raid and raid.loot then
         for i, entry in ipairs(raid.loot) do
-            if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
+            if EntryVisible(entry) and EntryMatchesWinner(entry, mineWinners) and EntryMatchesStatus(entry, class, spec) then
                 shown = shown + 1
                 local row = CreateRow(lootList.scrollChild, ROW_H)
                 row:SetPoint("TOPLEFT", 0, -y)
@@ -1678,9 +1710,6 @@ function RefreshUI()
                 elseif st == "ALT" then
                     local pill = MakePill(row, "|cff8ec4eaALT|r", 0.32, 0.55, 0.78)
                     pill:SetPoint("LEFT", row, "LEFT", layout.status, 0)
-                elseif st == "N" then
-                    local pill = MakePill(row, "|cffe0c56eN|r", 0.72, 0.62, 0.28)
-                    pill:SetPoint("LEFT", row, "LEFT", layout.status, 0)
                 end
 
                 local bossFs = row:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
@@ -1710,6 +1739,10 @@ function RefreshUI()
                     if status then
                         GameTooltip:AddLine(" ")
                         GameTooltip:AddLine("Gokox: " .. status .. " for " .. (spec or "?"), 0.45, 0.86, 0.68)
+                        local mark=MARKS[self.entry and self.entry.id]
+                        if mark then
+                            GameTooltip:AddLine(mark.heroic and "Tier 10 upgrade: 264 to 277" or "Tier 10 upgrade: 251 to 264", 0.65, 0.75, 0.83)
+                        end
                     elseif GBT_BIS then
                         GameTooltip:AddLine(" ")
                         GameTooltip:AddLine("Gokox: not BiS/ALT for " .. (spec or "?"), 0.7, 0.7, 0.7)
@@ -1727,6 +1760,10 @@ function RefreshUI()
 
     if lootList.emptyText then
         if shown == 0 then
+            local emptyMessage = not raid and "No raids recorded for this character."
+                or MineOnly() and "No loot won by your selected character(s) matches these filters."
+                or "No loot matches these filters."
+            lootList.emptyText:SetText("|cff8b93a3" .. emptyMessage .. "|r")
             lootList.emptyText:Show()
         else
             lootList.emptyText:Hide()
@@ -1914,13 +1951,13 @@ local function CreateMainFrame()
         local class = GetCurrentClass()
         local specs = SpecCycleList(class)
         if #specs == 0 then return end
-        local current = db.options.manualSpec or GetAutoSpec()
+        local current = db.options.manualOwner == CharKey() and db.options.manualSpec or GetAutoSpec()
         local nextIdx = 1
         for i, s in ipairs(specs) do
             if s == current then nextIdx = i % #specs + 1; break end
         end
         -- After the last spec, wrap back to auto.
-        if current == specs[#specs] and db.options.manualSpec then
+        if current == specs[#specs] and db.options.manualSpec and db.options.manualOwner == CharKey() then
             ClearManualSpec()
             Print("Spec set to auto-detect.")
             ApplyAutoSpec(true)
@@ -1928,6 +1965,7 @@ local function CreateMainFrame()
         end
         db.options.manualSpec = specs[nextIdx]
         db.options.manualClass = class
+        db.options.manualOwner = CharKey()
         Print("Spec override: " .. db.options.manualSpec .. "  (right-click Spec for auto)")
         RefreshUI()
     end)
@@ -2030,48 +2068,28 @@ local function CreateMainFrame()
     mainFrame.filterPills.bisalt = pillBisAlt
     mainFrame.filterPills.bis = pillBis
 
-    local clearBtn = MakeSlateButton(mainFrame, "Clear", 64)
-    clearBtn:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -12, -138)
+    local mineBtn = MakeFilterPill(mainFrame, "mine", "Mine", 64)
+    mainFrame.mineBtn = mineBtn
+    mineBtn:SetPoint("TOPRIGHT", mainFrame, "TOPRIGHT", -12, -138)
     pillBis:ClearAllPoints()
-    pillBis:SetPoint("RIGHT", clearBtn, "LEFT", -6, 0)
+    pillBis:SetPoint("RIGHT", mineBtn, "LEFT", -6, 0)
     pillBisAlt:ClearAllPoints()
     pillBisAlt:SetPoint("RIGHT", pillBis, "LEFT", -6, 0)
     pillAll:ClearAllPoints()
     pillAll:SetPoint("RIGHT", pillBisAlt, "LEFT", -6, 0)
     raidDrop:SetPoint("RIGHT", pillAll, "LEFT", -8, 0)
-    clearBtn:SetScript("OnClick", function()
-        if not (IsShiftKeyDown and IsShiftKeyDown()) then
-            Print("Shift-click Clear to delete the selected raid.")
-            return
-        end
-        if not selectedRaidId or not db.raids[selectedRaidId] then
-            Print("No raid selected.")
-            return
-        end
-        local id = selectedRaidId
-        db.raids[id] = nil
-        if db.currentRaidId == id then db.currentRaidId = nil end
-        if currentRaidId == id then currentRaidId = nil end
-        if db.activeSessionByChar then
-            for key, activeId in pairs(db.activeSessionByChar) do
-                if tonumber(activeId) == id then db.activeSessionByChar[key] = nil end
-            end
-        end
-        selectedRaidId = nil
+    mineBtn:SetScript("OnClick", function()
         selectedLootIdx = nil
-        Print("Cleared raid #" .. id .. ".")
-        RefreshUI()
+        GokoxLootHistory_SetMineOnly(not MineOnly())
     end)
-    clearBtn:SetScript("OnEnter", function(self)
-        Paint(self, 0.12, 0.14, 0.19, 0.98, 0.32, 0.55, 0.50, 0.95)
+    mineBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:AddLine("Shift-click to clear the selected raid")
+        GameTooltip:AddLine("Mine: only loot won by your selected character")
+        GameTooltip:AddLine("All Characters: loot won by any recorded toon.", 0.7, 0.75, 0.8)
+        GameTooltip:AddLine("Combines with All / BiS / ALT. Never deletes loot.", 0.7, 0.75, 0.8)
         GameTooltip:Show()
     end)
-    clearBtn:SetScript("OnLeave", function(self)
-        Paint(self, 0.09, 0.11, 0.15, 0.96, 0.22, 0.25, 0.32, 0.95)
-        GameTooltip:Hide()
-    end)
+    mineBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
     -- Column headers
     local header = CreateFrame("Frame", nil, mainFrame)
@@ -2215,7 +2233,7 @@ local function CreateMainFrame()
 
     local footer = mainFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     footer:SetPoint("BOTTOMLEFT", 12, 12)
-    footer:SetText("Shift-Click: Link   ·   Right-Click: Post   ·   /glh test")
+    footer:SetText("Shift-Click: Link   ·   Right-Click: Post   ·   Mine: your loot")
 
     local grip = CreateFrame("Button", nil, mainFrame)
     grip:SetSize(16, 16)
@@ -2276,47 +2294,6 @@ local function CreateMinimapButton()
     end)
     minimapBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
     minimapBtn:Hide()
-end
-
--- ============================================================
--- Test / clear helpers
--- ============================================================
-local TEST_LINK = "|cffa335ee|Hitem:50604:0:0:0:0:0:0:0:80|h[Band of the Bone Colossus]|h|r"
-
-local function InjectTestLoot()
-    if not db then InitDB() end
-    -- Allow a test entry even while solo so /reload persistence can be checked
-    -- without being in a raid.
-    if not currentRaidId then
-        if CanResumeSession() then
-            ResumeSession(ActiveSessionId())
-        else
-            StartRaidSession()
-        end
-    end
-    if not CurrentBossName() then RememberBoss("Test Boss") end
-    AddLootEntry(PlayerName(), TEST_LINK, 50604, 4, true)
-    selectedRaidId = currentRaidId or ActiveSessionId()
-    Print("Injected a sample epic loot entry. Use /glh clear test to remove test rows.")
-    if mainFrame and mainFrame:IsShown() then RefreshUI() end
-end
-
-local function ClearTestLoot()
-    if not db then return end
-    local removed = 0
-    for _, r in pairs(db.raids) do
-        local kept = {}
-        for _, e in ipairs(r.loot or {}) do
-            if e.test then
-                removed = removed + 1
-            else
-                table.insert(kept, e)
-            end
-        end
-        r.loot = kept
-    end
-    Print("Removed " .. removed .. " test loot entries.")
-    if mainFrame and mainFrame:IsShown() then RefreshUI() end
 end
 
 -- ============================================================
@@ -2413,15 +2390,12 @@ SlashCmdList["GOKOXLOOTHISTORY"] = function(msg)
     elseif msg == "debug" then
         debugMode = not debugMode
         Print("Debug " .. (debugMode and "ON" or "OFF"))
-    elseif msg == "test" then
-        InjectTestLoot()
-    elseif msg == "clear" or msg == "clear test" then
-        ClearTestLoot()
+    elseif msg == "clear" or msg == "clear test" or msg == "test" then
+        Print("History is protected; clear and test commands have been removed.")
     elseif msg == "help" then
         Print("/glh - open history")
         Print("/glh status - tracking and saved counts")
-        Print("/glh test - inject a sample epic (check /reload persistence)")
-        Print("/glh clear - remove test entries")
+        Print("Mine - filter loot won by your selected character(s); does not erase history.")
         Print("/glh debug - toggle debug messages")
         Print("/glh resetcols - restore default column widths")
     elseif msg == "resetcols" then
@@ -2470,8 +2444,9 @@ function GokoxLootHistory_VisibleWinners()
     local raid = selectedRaidId and db.raids[selectedRaidId]
     if not raid or not RaidShownForFilter(raid) then return winners end
     local class, spec = GetFilterClassSpec()
+    local mineWinners = MineWinnerSet()
     for _, entry in ipairs(raid.loot or {}) do
-        if EntryVisible(entry) and EntryMatchesStatus(entry, class, spec) then
+        if EntryVisible(entry) and EntryMatchesWinner(entry, mineWinners) and EntryMatchesStatus(entry, class, spec) then
             table.insert(winners, entry.winner)
         end
     end

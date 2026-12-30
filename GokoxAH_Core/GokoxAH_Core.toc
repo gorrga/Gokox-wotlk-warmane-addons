@@ -2,7 +2,7 @@
 ## Title: |cff00ccffGokox|r AH Core
 ## Notes: Load-on-demand Auction House scanner with Buy, Sell, Post All, My Auctions, Flips, and Craft Profit.
 ## Author: Gokox
-## Version: 3.10.0
+## Version: 3.11.0
 ## LoadOnDemand: 1
 ## Dependencies: GokoxAH
 
@@ -17,6 +17,7 @@ SellTab.lua
 BuyTab.lua
 PostAllTab.lua
 MyAuctionsTab.lua
+VendorExpansion.lua
 FlipsTab.lua
 CraftCatalog.lua
 SmartCraftCatalog.lua

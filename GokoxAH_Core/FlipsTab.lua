@@ -64,6 +64,63 @@ AH.FLIP_SHOP_ITEMS = {
     { "Parrot Cage (Senegal)", "Dealer Rashaad, Netherstorm", 0, "Shattrath portal, then fly" },
 }
 
+-- The catalog adds exact vendor metadata and costs, without changing the
+-- existing name-based saved watchlist. Verified exclusions never appear.
+local shopByName={}
+do
+    local original=AH.FLIP_SHOP_ITEMS
+    local metadata, excluded={},{}
+    for _,m in ipairs(AH.VENDOR_EXPANSION or {}) do
+        if m.name and m.id and m.vendor then metadata[string.lower(m.name)]=m end
+    end
+    for k,v in pairs(AH.VENDOR_EXCLUDED or {}) do
+        local name=type(k)=="number" and v or k
+        if type(name)=="string" then excluded[string.lower(name)]=true end
+    end
+    AH.FLIP_SHOP_ITEMS={}
+    local function put(name,m,old)
+        local key=string.lower(name)
+        if shopByName[key] or excluded[key] then return end
+        local entry
+        if m then
+            entry={m.name,m.vendor..", "..(m.zone or "?"),m.cost,m.route or (old and old[4]) or "",meta=m}
+        else
+            entry=old -- retain a legacy/custom reference, visibly unverified
+        end
+        if not entry then return end
+        shopByName[key]=entry;AH.FLIP_SHOP_ITEMS[#AH.FLIP_SHOP_ITEMS+1]=entry
+    end
+    for _,old in ipairs(original) do put(old[1],metadata[string.lower(old[1])],old) end
+    for _,m in ipairs(AH.VENDOR_EXPANSION or {}) do put(m.name,m,nil) end
+end
+function AH.FlipVendorEntry(name) return shopByName[string.lower(tostring(name or ""))] end
+
+-- Build a known-zone waypoint from verified dataset coordinates. On Wrath,
+-- TomTom's own slash parser handles localized map selection. It is optional.
+function AH.FlipWaypoint(entry)
+    local m=entry and entry.meta
+    local x,y=m and tonumber(m.x),m and tonumber(m.y)
+    if not m or not m.zone or m.zone=="" or not x or not y or x<0 or x>100 or y<0 or y>100 then return nil end
+    local location=m.zone
+    local command=string.format("%s %.1f %.1f %s - %s",location,x,y,m.vendor,m.name)
+    return "/way "..command,command
+end
+function AH.FlipVendorAccess(entry)
+    local m=entry and entry.meta
+    if not m then return "Access unverified" end
+    local faction=m.faction
+    local note=m.restriction
+    if not note or note=="" then note="Access unverified"
+    elseif note=="None" or note=="none" then note="No rep gate" end
+    if faction and faction~="Neutral" and faction~="Both" then note=faction.." · "..note end
+    return note
+end
+local function CanUseVendor(entry)
+    local m=entry and entry.meta;local faction=m and m.faction
+    local player=UnitFactionGroup and UnitFactionGroup("player")
+    return not player or not faction or faction=="Neutral" or faction=="Both" or faction==player
+end
+
 -- 20 popular WotLK markets (enchant scrolls are Warmane best sellers).
 AH.FLIP_RESET_STARTER = {
     "Frost Lotus", "Titanium Bar", "Titansteel Bar", "Eternal Fire", "Eternal Earth",
@@ -235,6 +292,9 @@ local function Options()
     if type(f.resetExtra) ~= "table" then f.resetExtra = {} end
     if type(f.vendorHidden) ~= "table" then f.vendorHidden = {} end
     if type(f.resetHidden) ~= "table" then f.resetHidden = {} end
+    if type(f.columnWidths)~="table" then f.columnWidths={} end
+    if type(f.columnWidths.vendor)~="table" then f.columnWidths.vendor={} end
+    if type(f.columnWidths.reset)~="table" then f.columnWidths.reset={} end
     f.budgetGold = tonumber(f.budgetGold) or DEFAULT_BUDGET_GOLD
     return f
 end
@@ -242,39 +302,71 @@ end
 local function WatchList(which)
     local f = Options()
     if which == "vendor" then
-        return AH.FlipNames(AH.FLIP_SHOP_ITEMS, f.vendorExtra, f.vendorHidden)
+        -- Put profession-guide and recipe-shortage candidates near the
+        -- beginning of the scan; user additions still have first priority.
+        local starter={}
+        for _,e in ipairs(AH.FLIP_SHOP_ITEMS) do if e.meta and e.meta.guidePriority then starter[#starter+1]=e end end
+        for _,e in ipairs(AH.FLIP_SHOP_ITEMS) do if not (e.meta and e.meta.guidePriority) then starter[#starter+1]=e end end
+        local out={}
+        for _,name in ipairs(AH.FlipNames(starter, f.vendorExtra, f.vendorHidden)) do
+            if CanUseVendor(AH.FlipVendorEntry(name)) then out[#out+1]=name end
+        end
+        return out
     end
     return AH.FlipNames(AH.FLIP_RESET_STARTER, f.resetExtra, f.resetHidden)
 end
 
-local function ShopEntry(name)
-    local want = string.lower(name)
-    for _, e in ipairs(AH.FLIP_SHOP_ITEMS) do
-        if string.lower(e[1]) == want then return e end
-    end
-    return nil
-end
-
 local function ShopResult(name, listings, player)
-    local entry = ShopEntry(name)
-    local first = listings and listings[1]
-    local itemId = first and first.itemId
-    local rec = itemId and AH.GetItemRecord(itemId)
-    local info = first and first.link or itemId or name
-    local sell = GetItemInfo and select(11, GetItemInfo(info))
-    local learned = (GokoxAHDB.vendorBuy or {})[string.lower(name)]
-    local cost, exact = AH.ShopCost(learned, entry and entry[3], sell)
-    local median, samples = AH.MedianPrice(rec and rec.history)
-    local r = AH.AnalyzeShopFlip(listings, cost, exact, { player = player, median = median, samples = samples })
-    r.name, r.itemId, r.link, r.texture = name, itemId, first and first.link, first and first.texture
-    r.where = entry and (entry[2] .. "  -  " .. entry[4]) or "Added by you (no vendor saved)"
+    local entry=AH.FlipVendorEntry(name)
+    local meta=entry and entry.meta
+    -- Search by name via the existing Wrath scanner, but use only the exact
+    -- catalog item ID, including when another item has a matching name.
+    local valid={}
+    for _,listing in ipairs(listings or {}) do
+        if not meta or tonumber(listing.itemId)==meta.id then valid[#valid+1]=listing end
+    end
+    local first=valid[1]
+    local itemId=meta and meta.id or (first and first.itemId)
+    local rec=itemId and AH.GetItemRecord(itemId)
+    local info=first and first.link or itemId or name
+    local itemName,itemLink,_,_,_,_,_,_,_,icon,sell
+    if GetItemInfo then itemName,itemLink,_,_,_,_,_,_,_,icon,sell=GetItemInfo(info) end
+    local learned=(GokoxAHDB.vendorBuy or {})[string.lower(name)]
+    local cost,exact=AH.ShopCost(learned,entry and entry[3],sell)
+    local median,samples=AH.MedianPrice(rec and rec.history)
+    local r=AH.AnalyzeShopFlip(valid,cost,exact,{player=player,median=median,samples=samples})
+    r.name,r.itemId,r.link,r.texture=name,itemId,first and first.link or itemLink,first and first.texture or icon
+    r.entry=entry
+    r.where=entry and entry[2] or "Added by you (no vendor saved)"
+    r.route=entry and entry[4] or ""
+    r.access=AH.FlipVendorAccess(entry)
+    r.waypoint=AH.FlipWaypoint(entry)
     return r
 end
+AH.FlipShopResult=ShopResult
 
 local function Status(text)
     local ui = AH.ui and AH.ui.flips
     if ui and ui.status then ui.status:SetText(text or "") end
 end
+
+local function VendorDetails(r,addWaypoint)
+    if not r then return end
+    local cmd,arg=AH.FlipWaypoint(r.entry)
+    local details=r.where.." · "..(r.access or "Access unverified")
+    Status(details..(cmd and (" · "..cmd) or ""))
+    AH.Print(r.name.." - "..details..(r.route and r.route~="" and (" · "..r.route) or ""))
+    if cmd then
+        if addWaypoint and type(TomTom)=="table" and SlashCmdList and type(SlashCmdList.TOMTOM_WAY)=="function" then
+            local ok=pcall(SlashCmdList.TOMTOM_WAY,arg)
+            if not ok then AH.Print("TomTom could not add the point; paste: "..cmd) end
+        end
+        AH.Print(cmd)
+    else
+        AH.Print("No verified coordinates available.")
+    end
+end
+AH.FlipVendorDetails=VendorDetails
 
 local function SetBuyEnabled()
     local ui = AH.ui and AH.ui.flips
@@ -331,14 +423,16 @@ function AH.FlipsTab_Scan(which)
         return
     end
     Disarm()
-    mode = which
-    results[which] = {}
+    if mode~=which and AH.ui and AH.ui.flips then AH.ui.flips.hscroll:SetValue(0) end
+    mode=which
+    results[which]={}
     local names = WatchList(which)
     local player = AH.PlayerName()
     local budget = Options().budgetGold * 10000
     local done = 0
     RefreshList()
     Status("|cff8ec4eaScanning " .. #names .. " items...|r")
+    if #names==0 then Status("No vendor items available for this faction.");return end
     AH.StartQueueScan(names, function(name, listings)
         done = done + 1
         local first = listings and listings[1]
@@ -358,6 +452,7 @@ function AH.FlipsTab_Scan(which)
         results[which][#results[which] + 1] = r
         AH.SortFlipResults(results[which])
         RefreshList()
+        Status(string.format("Scanning %d / %d items...",done,#names))
     end, function(ok)
         RefreshList()
         local head = (ok and "Done. " or "Stopped. ") .. done .. " of " .. #names .. " checked, "
@@ -368,7 +463,7 @@ function AH.FlipsTab_Scan(which)
             for _, r in ipairs(results[which]) do
                 if r.verdict == "SELL" or r.verdict == "SELL?" then good = good + 1 end
             end
-            Status(head .. good .. " worth buying. Click a row to see the vendor. ~ = estimated price.")
+            Status(head .. good .. " worth buying. Click Vendor to set a waypoint. ~ = reference price.")
         end
     end)
 end
@@ -510,89 +605,186 @@ local VERDICT_COLOR = {
     Maybe = "ffe0b45a", Small = "ff8b93a3", Thin = "ff8b93a3",
 }
 
-RefreshList = function()
-    local ui = AH.ui and AH.ui.flips
-    if not ui then return end
-    local list = results[mode]
-    local titles = mode == "vendor" and { "Listed", "Vendor price", "Profit each", "AH price" }
-        or { "Qty", "Cost", "Profit", "Relist at" }
-    for i, fs in ipairs(ui.titles) do fs:SetText("|cffe0b45a" .. titles[i] .. "|r") end
-    local rowH = mode == "vendor" and 36 or 25   -- vendor rows have a location line
-    for i, r in ipairs(list) do
-        local row = rows[i]
-        if not row then
-            row = AH.MakeRow(ui.child, rowH, AH.COL.flips)
-            rows[i] = row
-            row.where = row:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-            row.where:SetPoint("BOTTOMLEFT", 28, 3)
-            row.where:SetPoint("BOTTOMRIGHT", -4, 3)
-            row.where:SetJustifyH("LEFT")
+-- Vendor and reset tables remember independent widths. Expand a single
+-- column without squeezing its neighbors; horizontal scrolling appears only
+-- when the table is wider than the pane. The header always scrolls with it.
+local DEFINITIONS={
+    vendor={labels={"Item","Vendor / Location","Listed","Vendor price","Profit each","AH price","Verdict"},
+        defaults={205,205,48,100,105,105,74},minimum={125,135,42,76,76,76,57}},
+    reset={labels={"Item","Qty","Cost","Profit","Relist at","Verdict"},
+        defaults={218,48,108,108,108,110},minimum={125,42,76,76,76,57}},
+}
+local MAX_COLUMN=600
+local START_X,GAP=28,6
+function AH.FlipColumnLayout(which,available,saved)
+    local def=DEFINITIONS[which] or DEFINITIONS.vendor
+    local n=#def.labels
+    available=math.max(1,tonumber(available) or 800)
+    local fixed,flexMin,flexExtra=START_X+GAP*n,0,0
+    local actual={}
+    for i=1,n do
+        local width=tonumber(saved and saved[i])
+        if width then
+            actual[i]=math.max(def.minimum[i],math.min(MAX_COLUMN,width));fixed=fixed+actual[i]
+        else
+            flexMin=flexMin+def.minimum[i]
+            flexExtra=flexExtra+def.defaults[i]-def.minimum[i]
         end
-        row:SetHeight(rowH)
-        row:ClearAllPoints()
-        -- With a location line, the columns move up to make room.
-        for c = 1, 6 do
-            row.cols[c]:ClearAllPoints()
-            row.cols[c]:SetPoint("LEFT", AH.COL.flips.row[c], mode == "vendor" and 7 or 0)
-        end
-        row.where:SetText(mode == "vendor" and ("Buy: " .. (r.where or "?")) or "")
-        row:SetPoint("TOPLEFT", 0, -(i - 1) * rowH)
-        row:SetPoint("TOPRIGHT", 0, -(i - 1) * rowH)
-        row:Show()
-        AH.PaintRow(row, i, false)
-        row.icon:SetTexture(r.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
-        row.cols[1]:SetText(r.link or r.name)
-        row.cols[2]:SetText(tostring(r.qty))
-        local cost = r.cost and AH.FormatMoney(r.cost) or "?"
-        if mode == "vendor" and r.cost and not r.exact then cost = "~" .. cost end
-        local profit = "-"
-        if r.profit then
-            profit = r.profit < 0 and "|cffff5555-|r" .. AH.FormatMoney(-r.profit) or AH.FormatMoney(r.profit)
-        end
-        row.cols[3]:SetText(cost)
-        row.cols[4]:SetText(profit)
-        row.cols[5]:SetText(r.price and AH.FormatMoney(r.price) or "-")
-        row.cols[6]:SetText("|c" .. (VERDICT_COLOR[r.verdict] or "ffffffff") .. r.verdict .. "|r")
-        row.result = r
-        row:SetScript("OnClick", function(self, button)
-            if button == "RightButton" then
-                local f, key = Options(), string.lower(self.result.name)
-                f[mode .. "Hidden"][key] = true
-                for j = #results[mode], 1, -1 do
-                    if results[mode][j] == self.result then table.remove(results[mode], j) end
-                end
-                Disarm()
-                Status(self.result.name .. " removed from this scan list.")
-                RefreshList()
-            elseif mode == "vendor" then
-                Status(self.result.name .. ": " .. self.result.where)
-                AH.Print(self.result.name .. " - buy from " .. self.result.where)
-            else
-                Find(self.result)
-            end
-        end)
-        row:SetScript("OnEnter", function(self)
-            local r2 = self.result
-            if not GameTooltip then return end
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            if r2.link then GameTooltip:SetHyperlink(r2.link) else GameTooltip:AddLine(r2.name) end
-            if r2.roi then GameTooltip:AddLine(string.format("Estimated ROI: %.0f%%", r2.roi), 0.7, 0.8, 0.7) end
-            GameTooltip:AddLine("Profit assumes resale at shown price, after AH cut; deposits not included.", 0.65, 0.7, 0.75, true)
-            if r2.where then
-                if not r2.exact then GameTooltip:AddLine("Vendor cost is estimated; verify at the vendor.", 1, 0.75, 0.35) end
-                GameTooltip:AddLine("Vendor: " .. r2.where, 0.6, 0.8, 0.7, true)
-                GameTooltip:AddLine("Click: show vendor   Right-click: stop scanning it", 0.6, 0.8, 0.7)
-            else
-                GameTooltip:AddLine(r2.auctions .. " auctions to buy", 0.6, 0.8, 0.7)
-                GameTooltip:AddLine("Click: find a listing   Right-click: stop scanning it", 0.6, 0.8, 0.7)
-            end
-            GameTooltip:Show()
-        end)
-        row:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
     end
-    for i = #list + 1, #rows do rows[i]:Hide() end
-    ui.child:SetHeight(math.max(#list * rowH, 1))
-    if #list == 0 then ui.empty:Show() else ui.empty:Hide() end
+    local factor=flexExtra>0 and math.max(0,math.min(1,(available-fixed-flexMin)/flexExtra)) or 0
+    local x=START_X
+    local layout={header={},row={},widths={},hideIcon=false,labels=def.labels}
+    for i=1,n do
+        local width=actual[i] or math.floor(def.minimum[i]+(def.defaults[i]-def.minimum[i])*factor+.5)
+        layout.header[i]=x;layout.row[i]=x;layout.widths[i]=width
+        x=x+width+GAP
+    end
+    layout.contentWidth=math.max(available,x);layout.clipRight=layout.contentWidth
+    return layout
+end
+
+local function RowLayout(row,layout)
+    AH.LayoutRow(row,layout)
+    local vendor=mode=="vendor"
+    if vendor then
+        local fs=row.cols[2]
+        fs:ClearAllPoints();fs:SetPoint("LEFT",layout.row[2],7)
+        row.vendorMore:ClearAllPoints();row.vendorMore:SetPoint("LEFT",layout.row[2],-8)
+        row.vendorMore:SetWidth(layout.widths[2]);row.vendorMore:Show()
+        row.vendorHit:ClearAllPoints();row.vendorHit:SetPoint("TOPLEFT",layout.row[2]-2,0)
+        row.vendorHit:SetSize(layout.widths[2]+4,row:GetHeight());row.vendorHit:Show()
+    else
+        row.vendorMore:Hide();row.vendorHit:Hide()
+    end
+end
+local function ScrollHorizontal(ui,value)
+    local x=math.max(0,tonumber(value) or 0)
+    ui.headerScroll:SetHorizontalScroll(x)
+    ui.scroll:SetHorizontalScroll(x)
+end
+local resizing=false
+local function LayoutColumns(ui)
+    if not ui or resizing then return end
+    resizing=true
+    local available=math.max(1,(ui.list:GetWidth() or 822)-22)
+    local saved=Options().columnWidths[mode]
+    local layout=AH.FlipColumnLayout(mode,available,saved)
+    ui.layout=layout
+    ui.header:SetWidth(layout.contentWidth);ui.child:SetWidth(layout.contentWidth)
+    for i=1,7 do
+        local fs,handle=ui.titles[i],ui.handles[i]
+        local x=layout.header[i]
+        if x then
+            fs:ClearAllPoints();fs:SetPoint("LEFT",x,0);fs:SetWidth(layout.widths[i])
+            fs:SetText("|cffe0b45a"..layout.labels[i].."|r");fs:Show()
+            handle:ClearAllPoints();handle:SetPoint("TOPLEFT",x+layout.widths[i]-2,0);handle:Show()
+        else fs:Hide();handle:Hide() end
+    end
+    local maxScroll=math.max(0,layout.contentWidth-available)
+    ui.hscroll:SetMinMaxValues(0,maxScroll)
+    local value=math.min(maxScroll,tonumber(ui.hscroll:GetValue()) or 0)
+    ui.hscroll:SetValue(value)
+    ui.scroll:ClearAllPoints();ui.scroll:SetPoint("TOPLEFT",0,-20)
+    ui.scroll:SetPoint("BOTTOMRIGHT",-22,maxScroll>0 and 14 or 0)
+    if maxScroll>0 then ui.hscroll:Show() else ui.hscroll:Hide() end
+    ScrollHorizontal(ui,value)
+    for _,row in ipairs(rows) do if row:IsShown() then RowLayout(row,layout) end end
+    resizing=false
+end
+
+local function RemoveRow(self)
+    if not self.result then return end
+    local f,key=Options(),string.lower(self.result.name)
+    f[mode.."Hidden"][key]=true
+    for j=#results[mode],1,-1 do
+        if results[mode][j]==self.result then table.remove(results[mode],j) end
+    end
+    Disarm();Status(self.result.name.." removed from this scan list.");RefreshList()
+end
+
+local function RowTooltip(self,row)
+    local r=row.result
+    if not GameTooltip or not r then return end
+    GameTooltip:SetOwner(self,"ANCHOR_RIGHT")
+    if r.link then GameTooltip:SetHyperlink(r.link) else GameTooltip:AddLine(r.name) end
+    if r.roi then GameTooltip:AddLine(string.format("Estimated ROI: %.0f%%",r.roi),.7,.8,.7) end
+    GameTooltip:AddLine("Profit assumes resale at shown price, after AH cut; deposits and unsold risk not included.",.65,.7,.75,true)
+    if mode=="vendor" then
+        local m=r.entry and r.entry.meta
+        if not r.exact then GameTooltip:AddLine("Reference vendor price; verify current price and availability.",1,.75,.35,true) end
+        GameTooltip:AddLine("Vendor: "..r.where,.6,.8,.7,true)
+        GameTooltip:AddLine("Access: "..(r.access or "Unknown"),.8,.8,.7,true)
+        if m and m.stock and tonumber(m.stock)>0 then
+            GameTooltip:AddLine("Limited stock: "..m.stock.." at a time; can sell out.",1,.75,.35,true)
+            local restock=tonumber(m.restockSeconds or m.restock)
+            if restock and restock>0 then GameTooltip:AddLine("Reference restock: "..math.ceil(restock/60).." min (server may differ).",.7,.75,.8) end
+        elseif m and (m.stock==0 or m.stock==false) then GameTooltip:AddLine("Reference stock: unlimited.",.7,.75,.8) end
+        if m and tonumber(m.skill) and tonumber(m.skill)>0 then GameTooltip:AddLine("Recipe skill: "..tostring(m.skill)..(m.profession and (" "..m.profession) or "").." (to learn, not necessarily to buy).",.65,.7,.75,true) end
+        if r.waypoint then GameTooltip:AddLine(r.waypoint,.6,.85,.85,true) end
+        if r.route and r.route~="" then GameTooltip:AddLine(r.route,.65,.7,.75,true) end
+        GameTooltip:AddLine("Click vendor: TomTom waypoint · right-click: hide item",.6,.8,.7,true)
+    else
+        GameTooltip:AddLine(tostring(r.auctions or "?").." auctions to buy",.6,.8,.7)
+        GameTooltip:AddLine("Click: find a listing · right-click: hide item",.6,.8,.7)
+    end
+    GameTooltip:Show()
+end
+
+RefreshList=function()
+    local ui=AH.ui and AH.ui.flips
+    if not ui then return end
+    local list=results[mode]
+    local rowH=mode=="vendor" and 36 or 25
+    LayoutColumns(ui)
+    local layout=ui.layout
+    for i,r in ipairs(list) do
+        local row=rows[i]
+        if not row then
+            row=AH.MakeRow(ui.child,rowH,layout);rows[i]=row
+            row.vendorMore=row:CreateFontString(nil,"OVERLAY","GameFontDisableSmall")
+            row.vendorMore:SetJustifyH("LEFT")
+            if row.vendorMore.SetWordWrap then row.vendorMore:SetWordWrap(false) end
+            row.vendorHit=CreateFrame("Button",nil,row);row.vendorHit:RegisterForClicks("LeftButtonUp","RightButtonUp")
+            row.vendorHit:SetScript("OnClick",function(_,button)
+                if button=="RightButton" then RemoveRow(row) else VendorDetails(row.result,true) end
+            end)
+            row.vendorHit:SetScript("OnEnter",function(self) RowTooltip(self,row) end)
+            row.vendorHit:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+            for _,fs in ipairs(row.cols) do if fs.SetWordWrap then fs:SetWordWrap(false) end end
+            row:SetScript("OnClick",function(self,button)
+                if button=="RightButton" then RemoveRow(self)
+                elseif mode=="vendor" then VendorDetails(self.result,false)
+                else Find(self.result) end
+            end)
+            row:SetScript("OnEnter",function(self) RowTooltip(self,self) end)
+            row:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+        end
+        row:SetHeight(rowH);row:ClearAllPoints()
+        row:SetPoint("TOPLEFT",0,-(i-1)*rowH);row:SetPoint("TOPRIGHT",0,-(i-1)*rowH)
+        row.result=r;RowLayout(row,layout);row:Show();AH.PaintRow(row,i,false)
+        row.icon:SetTexture(r.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+        local cost=r.cost and AH.FormatMoney(r.cost) or "?"
+        if mode=="vendor" and r.cost and not r.exact then cost="~"..cost end
+        local profit="-"
+        if r.profit then profit=r.profit<0 and "|cffff5555-|r"..AH.FormatMoney(-r.profit) or AH.FormatMoney(r.profit) end
+        local verdict="|c"..(VERDICT_COLOR[r.verdict] or "ffffffff")..r.verdict.."|r"
+        local values
+        if mode=="vendor" then
+            local m=r.entry and r.entry.meta
+            local coords=m and tonumber(m.x) and tonumber(m.y) and string.format("%.1f, %.1f · ",tonumber(m.x),tonumber(m.y)) or ""
+            local stock=m and tonumber(m.stock) and tonumber(m.stock)>0 and (" · Stock "..m.stock) or ""
+            row.vendorMore:SetText(coords..(r.access or "Access unverified")..stock)
+            values={r.link or r.name,r.where,tostring(r.qty),cost,profit,r.price and AH.FormatMoney(r.price) or "-",verdict}
+        else
+            row.vendorMore:SetText("")
+            values={r.link or r.name,tostring(r.qty),cost,profit,r.price and AH.FormatMoney(r.price) or "-",verdict}
+        end
+        for c=1,#values do row.cols[c]:SetText(values[c]) end
+    end
+    for i=#list+1,#rows do rows[i].result=nil;rows[i]:Hide() end
+    ui.child:SetHeight(math.max(#list*rowH,1))
+    if ui.scroll.UpdateScrollChildRect then ui.scroll:UpdateScrollChildRect() end
+    if #list==0 then ui.empty:Show() else ui.empty:Hide() end
 end
 
 function AH.FlipsTab_Create(parent)
@@ -649,22 +841,65 @@ function AH.FlipsTab_Create(parent)
     list:SetPoint("BOTTOMRIGHT", 0, 0)
     AH.Paint(list, 0.06, 0.07, 0.10, 0.55, 0.18, 0.20, 0.26, 0.8)
 
-    local header = AH.MakeHeader(list, { "Item", "", "", "", "", "Verdict" }, AH.COL.flips.header)
-    local titles = {}
-    for i = 1, 4 do
-        titles[i] = header:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        titles[i]:SetPoint("LEFT", AH.COL.flips.header[i + 1], 0)
+    local headerScroll=CreateFrame("ScrollFrame",nil,list)
+    headerScroll:SetPoint("TOPLEFT",0,0);headerScroll:SetPoint("TOPRIGHT",-22,0);headerScroll:SetHeight(20)
+    local header=CreateFrame("Frame",nil,headerScroll);header:SetSize(900,20)
+    AH.Paint(header,.11,.12,.16,.96,.22,.25,.32,.7);headerScroll:SetScrollChild(header)
+    local titles,handles={},{}
+    for i=1,7 do
+        local col=i
+        local fs=header:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
+        fs:SetJustifyH("LEFT");if fs.SetWordWrap then fs:SetWordWrap(false) end;titles[i]=fs
+        local handle=CreateFrame("Button",nil,header);handle:SetSize(10,20);handle:EnableMouse(true)
+        local rail=handle:CreateTexture(nil,"ARTWORK");rail:SetSize(1,18);rail:SetPoint("LEFT",3,0);rail:SetTexture(.85,.72,.38,.50)
+        handle:RegisterForClicks("LeftButtonUp","RightButtonUp")
+        handle:SetScript("OnEnter",function(self)
+            if GameTooltip then GameTooltip:SetOwner(self,"ANCHOR_TOP");GameTooltip:AddLine("Drag to resize column");GameTooltip:AddLine("Right-click to reset width",.7,.75,.8);GameTooltip:Show() end
+        end)
+        handle:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+        handle:SetScript("OnMouseDown",function(self,button)
+            if button~="LeftButton" then return end
+            local ui=AH.ui and AH.ui.flips
+            if not ui or not ui.layout or not ui.layout.widths[col] then return end
+            local scale=ui.header:GetEffectiveScale() or 1
+            local before={}
+            for j,w in ipairs(ui.layout.widths) do before[j]=w end
+            self.drag={mode=mode,x=(GetCursorPosition() or 0)/math.max(.01,scale),width=ui.layout.widths[col],scale=scale,before=before}
+            self:SetScript("OnUpdate",function(h)
+                local d=h.drag
+                if not d or d.mode~=mode then h.drag=nil;h:SetScript("OnUpdate",nil);return end
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then h.drag=nil;h:SetScript("OnUpdate",nil);return end
+                local width=math.max(DEFINITIONS[mode].minimum[col],math.min(MAX_COLUMN,math.floor(d.width+(GetCursorPosition() or 0)/math.max(.01,d.scale)-d.x+.5)))
+                local saved=Options().columnWidths[mode]
+                if width~=d.width and not d.started then
+                    -- Freeze the current visual widths when resizing starts;
+                    -- adjusting one column must not shrink the other columns.
+                    for j,w in ipairs(d.before) do saved[j]=w end
+                    d.started=true
+                end
+                if d.started and saved[col]~=width then saved[col]=width;LayoutColumns(ui) end
+            end)
+        end)
+        handle:SetScript("OnMouseUp",function(self,button)
+            self.drag=nil;self:SetScript("OnUpdate",nil)
+            if button=="RightButton" then Options().columnWidths[mode][col]=nil;LayoutColumns(AH.ui and AH.ui.flips) end
+        end)
+        handles[i]=handle
     end
 
-    local scroll = CreateFrame("ScrollFrame", "GokoxAHFlipsScroll", list, "UIPanelScrollFrameTemplate")
-    scroll:SetPoint("TOPLEFT", 0, -20)
-    scroll:SetPoint("BOTTOMRIGHT", -22, 0)
-    local child = CreateFrame("Frame", nil, scroll)
-    child:SetSize(900, 1)
-    scroll:SetScrollChild(child)
-    local empty = scroll:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-    empty:SetPoint("TOPLEFT", 10, -10)
-    empty:SetText("|cff8b93a3No flips to show.|r")
+    local scroll=CreateFrame("ScrollFrame","GokoxAHFlipsScroll",list,"UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT",0,-20);scroll:SetPoint("BOTTOMRIGHT",-22,0)
+    local child=CreateFrame("Frame",nil,scroll);child:SetSize(900,1);scroll:SetScrollChild(child)
+    local hscroll=CreateFrame("Slider",nil,list)
+    hscroll:SetOrientation("HORIZONTAL");hscroll:SetPoint("BOTTOMLEFT",4,2);hscroll:SetPoint("BOTTOMRIGHT",-24,2);hscroll:SetHeight(10)
+    AH.Paint(hscroll,.08,.10,.13,.95,.22,.25,.32,.95)
+    local thumb=hscroll:CreateTexture(nil,"ARTWORK");thumb:SetSize(28,10);thumb:SetTexture(.50,.54,.60,.9);hscroll:SetThumbTexture(thumb)
+    hscroll:SetMinMaxValues(0,0);hscroll:SetValueStep(1);hscroll:SetValue(0);hscroll:Hide()
+    hscroll:SetScript("OnValueChanged",function(_,value)
+        local ui=AH.ui and AH.ui.flips;if ui then ScrollHorizontal(ui,value) end
+    end)
+    local empty=scroll:CreateFontString(nil,"OVERLAY","GameFontNormalSmall")
+    empty:SetPoint("TOPLEFT",10,-10);empty:SetText("|cff8b93a3No flips to show.|r")
 
     local finder = CreateFrame("Frame", nil, pane)
     finder:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
@@ -705,9 +940,12 @@ function AH.FlipsTab_Create(parent)
 
     AH.ui = AH.ui or {}
     AH.ui.flips = {
-        pane = pane, child = child, empty = empty, status = status,
-        confirm = pop, finder = finder, titles = titles,
+        pane=pane,child=child,empty=empty,status=status,list=list,
+        confirm=pop,finder=finder,titles=titles,handles=handles,
+        header=header,headerScroll=headerScroll,scroll=scroll,hscroll=hscroll,
     }
+    list:SetScript("OnSizeChanged",function() LayoutColumns(AH.ui and AH.ui.flips) end)
+    LayoutColumns(AH.ui.flips)
     SetBuyEnabled()
     return pane
 end

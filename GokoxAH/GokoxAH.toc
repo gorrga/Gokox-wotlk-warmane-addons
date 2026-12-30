@@ -2,7 +2,7 @@
 ## Title: |cff00ccffGokox|r AH
 ## Notes: Simple Auction House buying and selling. /gah
 ## Author: Gokox
-## Version: 3.10.0
+## Version: 3.11.0
 ## SavedVariables: GokoxAHDB
 
 AutoOpen.lua

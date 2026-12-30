@@ -1,0 +1,69 @@
+GOKOX AH VENDOR FLIP REFERENCE CATALOG — WotLK 3.3.5a
+149 tradeable NPC-gold-purchase candidates: 49 existing + 100 new.
+Historical/reference NPC listings only: no claim that any item is in stock
+or selling profitably on Warmane Icecrown today. Prices are undiscounted
+base copper per item; vendor observed pricing supersedes estimates.
+Stock is a reference vendor MaxCount (0 = unlimited), restockSeconds is
+a reference database refill delay, not a Warmane guarantee.
+Recipe profession/skill is the requirement to learn the recipe, not
+necessarily a requirement to buy it. Binding and extended cost were
+validated. Formula: Enchant Weapon - Agility (#19445) is BOP and excluded.
+
+Core factual data:
+https://github.com/azerothcore/azerothcore-wotlk/tree/master/data/sql/base/db_world
+item_template, npc_vendor, creature_template, creature, conditions.
+Used tradeable binding 0 or 2, normal copper purchases, buy count 1,
+no vendor condition table restrictions or reputation-required recipes
+except non-hostile vendor factions. Merchant factions were classified
+from 3.3.5 FactionTemplate.dbc group/hostile flags.
+Map positions: WotLK Database 3.3.5a NPC mapper data; fallback to
+AzerothCore creature position + WotLK WorldMapArea.dbc bounds.
+https://wotlkdb.com/?npc=18484 (Wind Trader Lathrai example)
+https://wotlkdb.com/?npc=28951 (Breanni example)
+https://github.com/wowgaming/client-data/releases/tag/dbc_sql_v1
+Nine supplied vendor coordinates retained exactly, per user reference.
+Coordinates are zone-relative map percentages, not world X/Y.
+Moving vendors can be elsewhere on their patrol.
+
+Demand-proxy selection, not market results:
+https://forum.warmane.com/showthread.php?t=416597
+Warmane x3 engineering guide recommends flares for 336–357 leveling;
+it names Green Smoke Flare (rep-gated), so White Smoke Flare is a
+tradeable alternative, corroborated in WotLK DB:
+https://wotlk.evowow.com/?item=23811
+https://www.wowhead.com/wotlk/item=23811/schematic-white-smoke-flare
+https://forum.warmane.com/showthread.php?t=432557
+Icecrown x3 JC leveling guide discusses Amulet of the Moon and
+Pendant of the Agate Shield.
+https://forum.warmane.com/showthread.php?t=410662
+Historical Warmane discussion of Heavy Knothide Leather,
+Transmute Primal Might and Runed Adamantite Rod recipe shortages.
+https://forum.warmane.com/showthread.php?p=3048035
+Historical recipe shortage discussion of Runed Arcanite Rod and
+Adamantite Rod, not present-day price claims.
+https://forum.warmane.com/showthread.php?t=463052
+Icecrown x3 cooking walkthrough mentions recipes Curiously Tasty
+Omelet, Roast Raptor, Tender Wolf Steak, Poached Sunscale Salmon,
+Nightfin Soup, Lobster Stew, Ravager Dog and Talbuk Steak.
+https://forum.warmane.com/showthread.php?t=330540
+General Warmane profession leveling discussion; Netherweave Robe,
+Philosopher's Stone and other progression items.
+https://forum.warmane.com/showthread.php?t=402175
+Warmane x3 alchemy leveling guide.
+Other additions are limited-supply collectible/utility recipes or
+tradeable vanity pets as candidate inventory; no popularity guarantee.
+https://wotlk.evowow.com/?item=19445 confirms BOP exclusion.
+
+Final coordinate lookup: all 90 selected NPCs returned WotLKDB 3.3.5 mapper
+positions. Two edge fixes: Zixil (#3537) is a moving vendor in Hillsbrad
+Foothills; a source incorrectly placed his patrol in adjacent Alterac,
+corrected using https://thewowdb.com/wotlk/npc/zixil-3537/
+and https://wotlk.evowow.com/?npc=3537.
+Talbuk Steak vendor switched to Alliance-accessible Uriku (#20096) at
+Telaar, Nagrand 56.2,73.3; requires Kurenai non-hostile (Neutral).
+https://wotlk.evowow.com/?npc=20096
+https://www.wowhead.com/wotlk/npc=20096/uriku
+The Runed Adamantite Rod vendor stock differs between reference databases:
+https://wotlk.evowow.com/?npc=19004 lists one, 30 minutes; this catalog uses
+the conservative limited-stock assumption because historical Warmane posts
+also mention stock shortages. AzerothCore currently lists unlimited.

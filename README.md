@@ -4,13 +4,13 @@ Lightweight World of Warcraft **3.3.5a** addons for Warmane.
 
 ## Addons
 
-### GokoxBiSTracker (v2.10)
+### GokoxBiSTracker (v2.11)
 
 BiS gear tracker for **ICC 25H**, **Ruby Sanctum 25H**, and **ToGC 25**. Shows a progress panel next to the Inspect and Character windows.
 
 **Features**
 - BiS / N / ALT / missing status for every gear slot
-- Average item level, GearScore, and BiS completion
+- Average item level, GearScore, and BiS completion based on actual equipped item IDs, including transmogged gear
 - Spec lists for all 31 specs (auto-detect, with a Change spec button)
 - Inspect and Character (C) panels, resizable
 - Hover a row for the BiS item tooltip and source; Shift-click to link in chat
@@ -20,8 +20,9 @@ BiS gear tracker for **ICC 25H**, **Ruby Sanctum 25H**, and **ToGC 25**. Shows a
 - `/gbis target` — inspect your current target
 - `/gbis auto` — toggle the panel on Inspect
 - `/gbis char` — toggle the panel on Character (C)
+- `/gbis gear` — diagnose the resolved equipped-item IDs
 
-### GokoxLootHistory (v2.2)
+### GokoxLootHistory (v2.5)
 
 Raid and party loot history tracker. Records epic and legendary loot while you are in a group, with BiS/ALT tagging from `GokoxBiSTracker` when that addon is loaded.
 
@@ -36,9 +37,11 @@ Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` e
 - Character filter lists only your played characters; a selected raid still shows every winner
 - Each character sees only the raids recorded while playing that character. Untagged legacy raids appear only under All Characters
 - Raid filter
-- Quick filters: All, BiS / ALT, BiS Only
+- Quick filters: All, BiS / ALT, BiS Only, and Mine (only items won by the selected character)
 - Automatic spec detection on login and dual-spec swap
-- BiS / ALT badges use the selected character's spec, or your current spec for All Characters
+- BiS / ALT badges always use the currently logged-in character's class/spec, even while browsing an archived alt raid
+- Class-appropriate ICC heroic Marks of Sanctification are tagged BiS when they upgrade to a listed BiS tier piece; normal marks can be ALT upgrade steps
+- Saved loot history is retained; the clear/delete and test-entry controls have been removed
 - Raid names upgrade from a city hub to the instance, and boss names stay attached for later loot from the same kill
 - Item icons, hover tooltips, Shift-click chat links, right-click announce
 - Minimap button
@@ -46,8 +49,6 @@ Works with or without `GokoxBiSTracker`. BiS/ALT badges need `GokoxBiSTracker` e
 **Slash commands**
 - `/glh` — open the loot history window
 - `/glh status` — show tracking status and saved raid count
-- `/glh test` — inject a sample epic so you can check `/reload` persistence
-- `/glh clear` — remove test entries
 - `/glh debug` — toggle debug messages
 - `/glh resetcols` — restore default column widths
 
@@ -142,16 +143,17 @@ ICC and Ruby Sanctum boss overviews for **10N**, **10H**, **25N**, and **25H**. 
 
 See `GokoxBossGuide/README.txt` for install notes and chat shortcuts.
 
-### GokoxAH (v3.10.0)
+### GokoxAH (v3.11.0)
 
 Auction House helper for Wrath with Buy, Sell, Post All, My Auctions, Flips, and Craft Profit tabs. The core loads on demand.
 
 - Resizable, compact tables; market scans and pricing tools for buying, selling and flipping
 - Smart Craft Profit scan of 50 curated raid and profession-leveling recipes across all professions; optional full fixed-output recipe catalog
 - Calculates estimated reagent costs, net profit after the 5% Auction House cut, and profit margin; checks listing depth and shows profession requirements
+- Vendor Flips includes 149 tradeable candidate items, vendor location/access/stock details, TomTom waypoints, and individually resizable columns. Listing prices are estimates, not guaranteed sales.
 - Open the Auction House or use `/gah` / `/gokoxah`; install both `GokoxAH` and `GokoxAH_Core`.
 
-### GokoxRotation (v1.1.0)
+### GokoxRotation (v1.1.8)
 
 Passive PvE rotation helper for **Fury Warrior, Retribution Paladin, Frost DK, Unholy DK, Balance Druid, and Fire Mage (TTW / Frostfire)**. Each spec is loaded on demand; the shared addon never casts spells for you.
 
@@ -159,7 +161,9 @@ Passive PvE rotation helper for **Fury Warrior, Retribution Paladin, Frost DK, U
 - Adjustable 3–5 rolling spell icons, a gold next-spell glow, and an offensive cooldown strip
 - Live proc, disease/DoT, rune, mana, and cast-time recommendations; optional smart AoE and burst timing
 - Keybinds, cooldown numbers, GCD sweep, adjustable opacity and size, automatic position lock in combat
-- Optional Skada-linked DPS Coach after confirmed boss kills; minimap and Hub settings access
+- Optional Skada-linked DPS Coach after confirmed boss kills, with specific recommendations based on observed casts, resource caps, proc usage and cooldown downtime
+- Separate class cooldowns, persistent equipment icons, and passive proc timers for supported trinkets, engineering gloves, tailoring cloaks, weapon enchants/runeforges and Shadowmourne; glow indicates active effects, with estimated internal cooldowns labeled separately
+- Adjustable visibility, equipment/proc toggles, minimap and Hub settings access
 
 **How to use:** `/grot options`, `/grot show`, `/grot status`, `/grot report`. Install all seven Rotation folders and restart WoW. Skada is optional for the Coach. The six rotation modules have passed simulated Wrath API tests; verify new spec behavior in live Warmane raids.
 
@@ -168,6 +172,22 @@ Passive PvE rotation helper for **Fury Warrior, Retribution Paladin, Frost DK, U
 ![Rotation queue in game](docs/rotation/queue.png)
 
 ![Rotation options in game](docs/rotation/settings.png)
+
+### GokoxAlts (v1.0.1)
+
+Account-wide character snapshots with a compact raid-by-character lockout grid on minimap hover.
+
+- Shows 10/25-player lockouts and reset times; unknown or stale snapshots are clearly marked
+- Tracks recorded gold, currencies, professions and bags across characters; bank data is captured when opened
+- Log in to each character once to capture its snapshot. Open with `/galts` or the minimap icon.
+
+### GokoxDBMHints (v1.0.0)
+
+Standalone **DBM-Warmane** companion for Icecrown Citadel. Adds one short effect and action line below DBM's existing warnings; does not change DBM's native text, sounds or timers.
+
+- 129 hints covering all 12 ICC bosses and trash, with role-aware instructions and difficulty-specific damage estimates where verified
+- Personal/special warnings take priority, and the subtitle follows the original warning's position and duration
+- Requires `DBM-Core` and `DBM-Icecrown`. Try `/gdh test`, toggle with `/gdh on` or `/gdh off`, and check compatibility with `/gdh status`.
 
 ### GokoxHub (v1.2.1)
 
@@ -208,6 +228,8 @@ One draggable minimap folder for Gokox addons. Left-click opens a list of instal
    World of Warcraft/Interface/AddOns/GokoxBossGuide_Core/GokoxBossGuide_Core.toc
    World of Warcraft/Interface/AddOns/GokoxAH/GokoxAH.toc
    World of Warcraft/Interface/AddOns/GokoxAH_Core/GokoxAH_Core.toc
+   World of Warcraft/Interface/AddOns/GokoxAlts/GokoxAlts.toc
+   World of Warcraft/Interface/AddOns/GokoxDBMHints/GokoxDBMHints.toc
    World of Warcraft/Interface/AddOns/GokoxHub/GokoxHub.toc
    World of Warcraft/Interface/AddOns/GokoxRotation/GokoxRotation.toc
    World of Warcraft/Interface/AddOns/GokoxRotation_Fury/GokoxRotation_Fury.toc
@@ -218,5 +240,8 @@ One draggable minimap folder for Gokox addons. Left-click opens a list of instal
    World of Warcraft/Interface/AddOns/GokoxRotation_Fire/GokoxRotation_Fire.toc
    ```
 
-3. Restart the game, or type `/reload` if the folders were already present.
+3. Fully exit and restart WoW after installing or updating these addons, especially when new folders or TOC entries are added.
 4. Enable the addons on the character select AddOns list. Enable `GokoxBiSTracker` as well if you want BiS/ALT tagging in loot history. Enable **Skada** for Death Recap. Keep the Load on Demand folders (`GokoxAutoSpam_UI`, `GokoxDeathRecap_UI`, `GokoxRaidBrowser_Main`, `GokoxBossGuide_Core`,  `GokoxAH_Core`, and all six `GokoxRotation_*` modules) enabled. The Rotation DPS Coach can also read Skada combat data.
+
+
+The latest updated builds have passed simulated Wrath API tests. Live Warmane verification is still recommended for new features and server-specific behavior. GokoxDBMHints also requires the matching DBM-Warmane callback API; see its README for compatibility and preview commands.

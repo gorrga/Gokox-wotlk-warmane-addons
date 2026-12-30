@@ -2,6 +2,10 @@
 
 Lightweight World of Warcraft **3.3.5a** addons for Warmane.
 
+## ❤️ Credits & Acknowledgements
+
+A special thank you to the addon authors, database maintainers, guide writers and Warmane players whose work inspired and informed this collection. See **[Credits & Sources](CREDITS.md)** for the full acknowledgements, source references, and attribution notes.
+
 ## Addons
 
 ### GokoxBiSTracker (v2.11)

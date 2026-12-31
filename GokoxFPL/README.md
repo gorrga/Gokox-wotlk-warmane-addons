@@ -42,3 +42,7 @@ The hosted GitHub Pages app can import a private Gokox snapshot JSON on Home or 
 
 ## Automatic player statistics (v1.0.2)
 Latest stats uses published FPL Core Insights gameweek and cumulative playerstats CSV, updated twice daily by its maintainer. Cached results refresh on app open/return after six hours, or manually. Shows gameweek, provisional/final status, check time, form, GW and season points, prices, ownership, season goals/assists/minutes, and single-source baseline xP. Search all players or your imported team. No manager ID, account credentials or cookies are sent to this data source. Team and mini-league standings and the planner remain the imported snapshot, not live. Automatic live manager/league/picks and multi-provider projections need a permitted complete connection.
+
+
+## PIN lock and private connection (v1.0.3)
+An authorized private app can transfer an AES-GCM encrypted snapshot to this app using an exact-origin, nonce-bound browser postMessage handoff. The PIN is not transferred or stored, the encrypted record stays in the browser, and a new app load requires unlock. A short PIN is local privacy convenience, not server authentication. An encrypted .gokox backup can be imported using the file chooser. No private snapshots, PINs or credentials are committed.

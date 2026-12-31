@@ -51,3 +51,8 @@ An authorized private app can transfer an AES-GCM encrypted snapshot to this app
 ## Temporary matchday sync (v1.0.4)
 
 Home and Leagues include Matchday sync. Confirm each manager’s squad once per gameweek after the deadline, then calculate provisional mini-league standings locally from manually supplied unmultiplied player points or the existing twice-daily published player statistics. No FPL game requests or automated authentication. Missing squads or scoring points never produce a complete ranking. Autosubs and captain fallback are calculated only after the gameweek is complete and minutes are available for all 15 players. Personal GitHub mode saves updates in device-local encrypted storage using the existing PIN; demo mode is session-only and never mixes real statistics with fictitious players. Edit my GW19 team updates your private planner without making official transfers. Price and budget estimates use the snapshot and can be corrected in Smart Replace. The live manager feed remains pending provider permission.
+
+
+## Android direct connection (v1.0.5)
+
+The private app opens its GitHub counterpart directly with a compact encrypted snapshot in a temporary URL fragment, without popups or cross-tab communication. The receiving app strips the fragment, holds only ciphertext pending PIN verification, and replaces the existing vault only after successful decryption and snapshot validation. The PIN is not part of the link; no private dataset is committed or sent to GitHub's server. An encrypted download/import fallback remains available. Do not share transfer links. A short device PIN is a convenience rather than strong protection.

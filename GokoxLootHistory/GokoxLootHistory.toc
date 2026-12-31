@@ -1,9 +1,0 @@
-## Interface: 30300
-## Title: Gokox Loot History
-## Notes: Raid/group loot history with BiS/ALT status from GokoxBiSTracker. Records in party or raid; history stays viewable solo. /glh
-## Author: Gokox
-## Version: 2.5
-## OptionalDeps: GokoxBiSTracker
-## SavedVariables: GokoxLootHistoryDB
-
-GokoxLootHistory.lua

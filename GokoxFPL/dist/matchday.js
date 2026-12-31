@@ -32,9 +32,14 @@ function score(s,points,players,final=false) {
  return {gross,net,total:s.base+net,missing:missingScoring.length,missingAll:missing.length,settled,mult,cap,autosubs,known:scoring.length-missingScoring.length,needed:scoring.length}
 }
 function feedPoints(feed,gw,players,allow){let p={};if(!allow||!feed||feed.gw!==gw)return p;for(const x of feed.players||[]){const q=players[x.id];if(q&&q.name===x.name&&int(x.gwPoints,-30,100))p[x.id]={pts:x.gwPoints,mins:null,source:'published'}}return p}
-const api={validateSquad,legalXI,initial,score,feedPoints};
+function updatedDraft(update,d,editedAt=0){
+ if(!update||update.entry!==d.entry.id||update.gw!==19||typeof update.updated!=='string')return null;
+ const when=Date.parse(update.updated);if(!Number.isFinite(when)||when<=Math.max(editedAt||0,Date.parse(d.draftUpdated||'')||0))return null;
+ try{return {when,squad:validateSquad({xi:update.xi,bench:update.bench,captain:update.captain,vice:update.vice,chip:'freehit',hits:0,base:d.entry.points},d.players)}}catch{return null}
+}
+const api={validateSquad,legalXI,initial,score,feedPoints,updatedDraft};
 if(typeof module!=='undefined'&&module.exports){module.exports=api;return}
-let data=null,state=null,pin=null,privateMode=false,sessionOnly=true,selected=0,mode='season',msg='',saveQueue=Promise.resolve(),feed=null,draftEdit=null;
+let data=null,state=null,pin=null,privateMode=false,sessionOnly=true,selected=0,mode='season',msg='',saveQueue=Promise.resolve(),feed=null,draftEdit=null,draftEditedAt=0;
 const e=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=x=>typeof x==='number'?String(x):'—';
 const byId=x=>document.getElementById(x);
@@ -43,14 +48,16 @@ const storeKey=()=> 'gokox-matchday-v1-'+data.entry.id;
 let weeks={};
 function changeWeek(g){if(!int(g,19,38))return;state=weeks[g]||(weeks[g]=initial(data,g));selected=0;renderBoard()}
 async function init(d,personal,p){
- data=d;pin=p||null;privateMode=personal;sessionOnly=!pin;weeks={};selected=0;mode='season';msg='';feed=null;draftEdit=null;
+ data=d;pin=p||null;privateMode=personal;sessionOnly=!pin;weeks={};selected=0;mode='season';msg='';feed=null;draftEdit=null;draftEditedAt=0;
  if(pin&&root.GokoxVault){try{const raw=localStorage.getItem(storeKey());if(raw){const record=JSON.parse(raw),parsed=JSON.parse(await GokoxVault.open(record,pin));if(parsed.entry===d.entry.id&&parsed.weeks&&typeof parsed.weeks==='object'){
-  try{if(parsed.draftEdit)draftEdit=validateSquad(parsed.draftEdit,d.players)}catch{}
+  try{draftEditedAt=Number(parsed.draftEditedAt)||0;if(parsed.draftEdit&&draftEditedAt>=(Date.parse(d.draftUpdated||'')||0))draftEdit=validateSquad(parsed.draftEdit,d.players)}catch{}
   for(const [g,raw] of Object.entries(parsed.weeks)){const gw=Number(g);if(!int(gw,19,38))continue;let s=initial(d,gw);s.finalManual=raw.finalManual===true;for(const [id,squad] of Object.entries(raw.squads||{})){try{if(allMembers().some(x=>x.entry===Number(id)))s.squads[id]=validateSquad(squad,d.players)}catch{}}for(const [id,point] of Object.entries(raw.overrides||{}))if(d.players[id]&&int(point?.pts,-30,100)&&(point.mins==null||int(point.mins,0,300)))s.overrides[id]={pts:point.pts,mins:point.mins??null,source:'manual'};weeks[gw]=s}
   }} }catch{msg='Could not read saved Matchday updates; this session starts empty.'}}
  state=weeks[19]||(weeks[19]=initial(d,19));if(Object.keys(weeks).length>1)state=weeks[Math.max(...Object.keys(weeks).map(Number))];if(draftEdit)applyDraft(draftEdit);else recalcBank();
+ // Only the owner-approved GW19 lineup is public; no league, account, or credential data.
+ if(personal&&d.entry.id===809263){try{const r=await fetch('own-team.json',{cache:'no-store',signal:AbortSignal.timeout(2500)});if(r.ok){const u=updatedDraft(await r.json(),d,draftEditedAt);if(u){draftEdit=u.squad;draftEditedAt=u.when;applyDraft(draftEdit);persist()}}}catch{}}
 }
-function persist(){if(sessionOnly||!root.GokoxVault)return;const body=JSON.stringify({entry:data.entry.id,weeks,draftEdit}),key=storeKey(),secret=pin;saveQueue=saveQueue.then(async()=>{localStorage.setItem(key,JSON.stringify(await GokoxVault.seal(body,secret)))}).catch(()=>{msg='Saving failed. Updates are available in this session only.';renderBoard()});}
+function persist(){if(sessionOnly||!root.GokoxVault)return;const body=JSON.stringify({entry:data.entry.id,weeks,draftEdit,draftEditedAt}),key=storeKey(),secret=pin;saveQueue=saveQueue.then(async()=>{localStorage.setItem(key,JSON.stringify(await GokoxVault.seal(body,secret)))}).catch(()=>{msg='Saving failed. Updates are available in this session only.';renderBoard()});}
 function allMembers(){if(!data)return [];let a=new Map();for(const l of data.leagues)for(const r of l.rows)if(!a.has(r.entry))a.set(r.entry,r);return [...a.values()]}
 function activeList(){return data.leagues.filter(l=>typeof activeLeagues==='undefined'||!activeLeagues||activeLeagues.includes(l.id))}
 function label(id){let p=data.players[id];return p?p.name+' ('+p.club+')':String(id)}
@@ -80,7 +87,7 @@ function recalcBank(){
 }
 function applyDraft(s){data.draft=[...s.xi,...s.bench];data.draftCap=s.captain;data.draftVice=s.vice;recalcBank();if(typeof moveCache!=='undefined')moveCache=null;if(typeof smartState!=='undefined'&&smartState[19]){smartState[19].out=[];smartState[19].sell={}}}
 function editDraft(){if(!data)return;const d=data;let b=d.draft.slice(11),g=b.find(i=>d.players[i].pos==='GK');if(g)b=[g,...b.filter(i=>i!==g)];const html='<div id="md-board"><h2>Edit my GW19 team</h2><p class="subtle">Copy names from the official Pick Team view. This updates the planner and My Team, not the official FPL team. Bank is estimated at snapshot prices; adjust it in Smart Replace.</p><label>Starting XI<textarea id="mde-xi" rows="11">'+e(lines(d.draft.slice(0,11)))+'</textarea></label><label>Bench (GK first)<textarea id="mde-bench" rows="4">'+e(lines(b))+'</textarea></label><div class="grid2"><label>Captain<input id="mde-cap" value="'+e(label(d.draftCap))+'"></label><label>Vice captain<input id="mde-vice" value="'+e(label(d.draftVice))+'"></label></div><button class="primary sr-full" onclick="GokoxMatchday.saveDraft()">Update my team</button><p class="source" id="mde-message" role="status"></p></div>';modal(html,{kind:'draft-edit'})}
-function saveDraft(){try{let s={xi:parseNames(byId('mde-xi').value),bench:parseNames(byId('mde-bench').value),captain:resolve(byId('mde-cap').value),vice:resolve(byId('mde-vice').value),chip:'freehit',hits:0,base:data.entry.points};validateSquad(s,data.players);draftEdit=s;applyDraft(s);persist();if(typeof views!=='undefined')views.clear();if(typeof invalidateSmart==='function')invalidateSmart();if(typeof render==='function')render();byId('mde-message').textContent='Updated locally. Close this panel to see your new XI and predictions.';}catch(err){byId('mde-message').textContent=err.message}}
+function saveDraft(){try{let s={xi:parseNames(byId('mde-xi').value),bench:parseNames(byId('mde-bench').value),captain:resolve(byId('mde-cap').value),vice:resolve(byId('mde-vice').value),chip:'freehit',hits:0,base:data.entry.points};validateSquad(s,data.players);draftEdit=s;draftEditedAt=Date.now();applyDraft(s);persist();if(typeof views!=='undefined')views.clear();if(typeof invalidateSmart==='function')invalidateSmart();if(typeof render==='function')render();byId('mde-message').textContent='Updated locally. Close this panel to see your new XI and predictions.';}catch(err){byId('mde-message').textContent=err.message}}
 
 function changeLeague(id){if(!data.leagues.some(x=>x.id===id))return;leagueId=id;selected=0;renderBoard()}
 function setMode(m){mode=m;renderBoard()}

@@ -1,5 +1,5 @@
 // Gokox FPL v1.0.0; per-browser cache, no background network polling.
-const VERSION='gokox-fpl-v1.0.8',SHELL=['./','index.html','smart.js','impact.js','strategy.js','snapshot.js','latest-feed.js','matchday.js','football-live.js','vault.js','manifest.webmanifest','icon-192.png','icon-512.png'];
+const VERSION='gokox-fpl-v1.0.9',SHELL=['./','index.html','smart.js','impact.js','strategy.js','snapshot.js','latest-feed.js','matchday.js','football-live.js','vault.js','manifest.webmanifest','icon-192.png','icon-512.png'];
 const scope=new URL(self.registration.scope);
 const allowed=(r,kind)=>r.ok&&!r.redirected&&new URL(r.url).origin===scope.origin&&(!kind||r.headers.get('content-type')?.includes(kind));
 self.addEventListener('install',event=>event.waitUntil((async()=>{

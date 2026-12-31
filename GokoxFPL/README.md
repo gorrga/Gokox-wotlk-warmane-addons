@@ -38,3 +38,7 @@ Credits: Fantasy Premier League scoring concepts, and the broader FPL forecastin
 
 ## Load your real team privately (v1.0.1)
 The hosted GitHub Pages app can import a private Gokox snapshot JSON on Home or Settings. Select the supplied file once; team, players, predictions, historical statistics and leagues load locally and persist in this browser. The file is not uploaded to GitHub or any server. Search imported teams by name or entry ID; arbitrary live lookup requires authorized data. Use Update snapshot for a newer file or Remove local snapshot to delete saved data. Club-code badges are original illustrations.
+
+
+## Automatic player statistics (v1.0.2)
+Latest stats uses published FPL Core Insights gameweek and cumulative playerstats CSV, updated twice daily by its maintainer. Cached results refresh on app open/return after six hours, or manually. Shows gameweek, provisional/final status, check time, form, GW and season points, prices, ownership, season goals/assists/minutes, and single-source baseline xP. Search all players or your imported team. No manager ID, account credentials or cookies are sent to this data source. Team and mini-league standings and the planner remain the imported snapshot, not live. Automatic live manager/league/picks and multi-provider projections need a permitted complete connection.

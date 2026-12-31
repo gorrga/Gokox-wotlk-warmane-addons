@@ -34,3 +34,7 @@ python compute_form_plans.py
 node test-demo.js
 ```
 Credits: Fantasy Premier League scoring concepts, and the broader FPL forecasting/community ecosystem. The public data here is generated solely for demonstration; the owner-private prototype credits its snapshot sources in Settings. Developed under Gokox with ChatGPT assistance.
+
+
+## Load your real team privately (v1.0.1)
+The hosted GitHub Pages app can import a private Gokox snapshot JSON on Home or Settings. Select the supplied file once; team, players, predictions, historical statistics and leagues load locally and persist in this browser. The file is not uploaded to GitHub or any server. Search imported teams by name or entry ID; arbitrary live lookup requires authorized data. Use Update snapshot for a newer file or Remove local snapshot to delete saved data. Club-code badges are original illustrations.

@@ -56,3 +56,8 @@ Home and Leagues include Matchday sync. Confirm each manager’s squad once per 
 ## Android direct connection (v1.0.5)
 
 The private app opens its GitHub counterpart directly with a compact encrypted snapshot in a temporary URL fragment, without popups or cross-tab communication. The receiving app strips the fragment, holds only ciphertext pending PIN verification, and replaces the existing vault only after successful decryption and snapshot validation. The PIN is not part of the link; no private dataset is committed or sent to GitHub's server. An encrypted download/import fallback remains available. Do not share transfer links. A short device PIN is a convenience rather than strong protection.
+
+
+## Remember this device (v1.0.6)
+
+The one-tap private transfer now uses a random, device-local unlock key instead of asking the owner to type a PIN. The receiving page immediately strips the one-time fragment, validates the snapshot, and stores its encrypted record and device key locally. The app opens directly from GitHub Pages without ChatGPT Plus; it does not publish any personal snapshot to GitHub. Anyone with access to this unlocked browser can see its saved data. Legacy PIN backups can be unlocked once and migrated; the new portable backup contains what is needed to restore it without a PIN, so keep it private. Download the backup before removing browser storage. Live FPL manager/league data remains dependent on a permitted independent data provider; the existing published player stats and manual matchday entry continue to work without ChatGPT.

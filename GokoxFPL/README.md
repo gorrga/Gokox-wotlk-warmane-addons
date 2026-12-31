@@ -4,6 +4,8 @@ A lightweight, Android-first fantasy football dashboard and transfer planner. In
 
 **[Open Gokox FPL](https://gokox-fpl-matchday.sparsecondor1024.chatgpt.site)** — owner's private hosted app; sign-in/access required.
 
+**[Open public GitHub Pages demo](https://gorrga.github.io/Gokox-wotlk-warmane-addons/)** — fictional sample data, available without login.
+
 ## Run the demo locally
 Download this folder, install Python 3 if needed, and from this folder run:
 

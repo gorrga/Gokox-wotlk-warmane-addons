@@ -66,3 +66,8 @@ The one-tap private transfer now uses a random, device-local unlock key instead 
 ## Independent live football feed (v1.0.7)
 
 SportScore's [free football developer API](https://sportscore.com/developers/football-api/) supplies Premier League match scores, available goal/card/substitution incidents and lineups. The app checks every 60 seconds while open, uses longer cache intervals for settled or future dates, and includes visible [Powered by SportScore](https://sportscore.com/) attribution under its [terms](https://sportscore.com/developers/terms/). No API key, FPL login, ChatGPT service, or manager data is sent to the provider. My XI and confirmed Matchday squads display partial fantasy-event estimates separately from FPL scores. Missing BPS, FPL-specific assists, saves, defensive contributions and delayed or unverified data mean these estimates must not be treated as official points or rankings. Existing published player statistics/manual imports remain the FPL points source. No raw provider responses are published to GitHub; only a limited device-local cache is kept. Live updates require the app open and an internet connection.
+
+
+## No lock screen (v1.0.8)
+
+The obsolete PIN/lock screen has been removed altogether. Older encrypted snapshots without a remembered device key can be replaced by the direct reconnect link in the private app. The app never asks for a PIN; it accepts the new portable backup or opens the remembered device snapshot directly. Opening the private setup link can initiate the new encrypted transfer automatically; no manager dataset is published to GitHub.

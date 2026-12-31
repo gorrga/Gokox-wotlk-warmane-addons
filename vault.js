@@ -11,6 +11,6 @@ async function seal(raw,pin){if(typeof raw!=='string'||raw.length>4*1024*1024)th
 async function open(r,pin){if(!recordOK(r))throw Error('Invalid locked snapshot.');try{let k=await key(pin,unb64(r.salt),'decrypt'),buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(r.iv)},k,unb64(r.cipher));return new TextDecoder().decode(buf)}catch{throw Error('Incorrect PIN or damaged backup.')}}
 function put(r){if(!recordOK(r))throw Error('Invalid locked snapshot.');localStorage.setItem(KEY,JSON.stringify(r));localStorage.removeItem('gokox-fpl-personal-snapshot-v1');localStorage.removeItem('gokox-fpl-leagues')}
 function get(){try{const r=JSON.parse(localStorage.getItem(KEY)||'null');return recordOK(r)?r:null}catch{return null}}
-function clear(){localStorage.removeItem(KEY);localStorage.removeItem('gokox-fpl-personal-snapshot-v1');localStorage.removeItem('gokox-fpl-leagues')}
+function clear(){for(let i=localStorage.length-1;i>=0;i--){let k=localStorage.key(i);if(k?.startsWith('gokox-matchday-v1-'))localStorage.removeItem(k)}localStorage.removeItem(KEY);localStorage.removeItem('gokox-fpl-personal-snapshot-v1');localStorage.removeItem('gokox-fpl-leagues')}
 const api={KEY,pinOK,recordOK,seal,open,put,get,clear};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GokoxVault=api
 })(typeof globalThis==='undefined'?this:globalThis);

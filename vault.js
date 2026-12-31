@@ -1,7 +1,7 @@
 // Device-local encrypted snapshots; direct transfer carries only ciphertext in a URL fragment.
 (function(root){
 'use strict';
-const KEY='gokox-fpl-vault-v1',ROUNDS=310000,MAX=6*1024*1024;
+const DEVICE='gokox-device-unlock-v1',KEY='gokox-fpl-vault-v1',ROUNDS=310000,MAX=6*1024*1024;
 const b64=a=>{let s='';for(let i=0;i<a.length;i+=8192)s+=String.fromCharCode(...a.subarray(i,i+8192));return btoa(s)};
 const unb64=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 function pinOK(pin){return typeof pin==='string'&&/^\d{5,12}$/.test(pin)}
@@ -13,8 +13,13 @@ async function seal(raw,pin,gzip=false){if(typeof raw!=='string'||raw.length>4*1
 async function open(r,pin){if(!recordOK(r))throw Error('Invalid locked snapshot.');try{let k=await key(pin,unb64(r.salt),'decrypt'),buf=await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(r.iv)},k,unb64(r.cipher)),bytes=new Uint8Array(buf);if(r.format==='gokox-vault-gzip-1')bytes=await decompress(bytes);return new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{throw Error('Incorrect PIN or damaged backup.')}}
 function toFragment(r){if(!recordOK(r)||r.format!=='gokox-vault-gzip-1')throw Error('Invalid compressed record');const c=unb64(r.cipher),a=new Uint8Array(28+c.length);a.set(unb64(r.salt),0);a.set(unb64(r.iv),16);a.set(c,28);const f=b64(a).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');if(f.length>350000)throw Error('Transfer too large; download the locked backup.');return f}
 function fromFragment(f){if(typeof f!=='string'||f.length<64||f.length>350000||!/^[A-Za-z0-9_-]+$/.test(f)||f.length%4===1)throw Error('Invalid or incomplete transfer.');const a=unb64(f.replace(/-/g,'+').replace(/_/g,'/')+'='.repeat((4-f.length%4)%4));let r={format:'gokox-vault-gzip-1',iterations:ROUNDS,salt:b64(a.slice(0,16)),iv:b64(a.slice(16,28)),cipher:b64(a.slice(28))};if(!recordOK(r))throw Error('Invalid transfer.');return r}
+function randomDeviceKey(){const b=crypto.getRandomValues(new Uint32Array(2));return ((BigInt(b[0])*4294967296n+BigInt(b[1]))%1000000000000n).toString().padStart(12,'0')}
+function remember(k){if(!pinOK(k))throw Error('Invalid device key');localStorage.setItem(DEVICE,k)}
+function remembered(){try{let k=localStorage.getItem(DEVICE);return pinOK(k)?k:null}catch{return null}}
+function portable(r,k){if(!recordOK(r)||!pinOK(k))throw Error('Invalid device backup');return {format:'gokox-device-backup-1',record:r,unlock:k}}
+function portableOK(x){return x?.format==='gokox-device-backup-1'&&recordOK(x.record)&&pinOK(x.unlock)}
 function put(r){if(!recordOK(r))throw Error('Invalid locked snapshot.');localStorage.setItem(KEY,JSON.stringify(r));localStorage.removeItem('gokox-fpl-personal-snapshot-v1');localStorage.removeItem('gokox-fpl-leagues')}
 function get(){try{const r=JSON.parse(localStorage.getItem(KEY)||'null');return recordOK(r)?r:null}catch{return null}}
-function clear(){for(let i=localStorage.length-1;i>=0;i--){let k=localStorage.key(i);if(k?.startsWith('gokox-matchday-v1-'))localStorage.removeItem(k)}localStorage.removeItem(KEY);localStorage.removeItem('gokox-fpl-personal-snapshot-v1');localStorage.removeItem('gokox-fpl-leagues')}
-const api={KEY,pinOK,recordOK,seal,open,toFragment,fromFragment,put,get,clear};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GokoxVault=api
+function clear(){localStorage.removeItem(DEVICE);for(let i=localStorage.length-1;i>=0;i--){let k=localStorage.key(i);if(k?.startsWith('gokox-matchday-v1-'))localStorage.removeItem(k)}localStorage.removeItem(KEY);localStorage.removeItem('gokox-fpl-personal-snapshot-v1');localStorage.removeItem('gokox-fpl-leagues')}
+const api={KEY,pinOK,recordOK,seal,open,toFragment,fromFragment,randomDeviceKey,remember,remembered,portable,portableOK,put,get,clear};if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.GokoxVault=api
 })(typeof globalThis==='undefined'?this:globalThis);

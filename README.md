@@ -2,6 +2,10 @@
 
 Lightweight World of Warcraft **3.3.5a** addons for Warmane.
 
+## ⚽ Gokox FPL
+
+Separate Android-first fantasy football companion: **[App (private access)](https://gokox-fpl-matchday.sparsecondor1024.chatgpt.site)** · **[Source & fictional demo](GokoxFPL/README.md)**. No personal league data is in this repository.
+
 ## ❤️ Credits & Acknowledgements
 
 A special thank you to the addon authors, database maintainers, guide writers and Warmane players whose work inspired and informed this collection. See **[Credits & Sources](CREDITS.md)** for the full acknowledgements, source references, and attribution notes.

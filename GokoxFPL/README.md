@@ -1,0 +1,34 @@
+# Gokox FPL v1.0.0
+
+A lightweight, Android-first fantasy football dashboard and transfer planner. Independent personal project, not affiliated with the Premier League or FPL.Live.
+
+**[Open Gokox FPL](https://gokox-fpl-matchday.sparsecondor1024.chatgpt.site)** — owner's private hosted app; sign-in/access required.
+
+## Run the demo locally
+Download this folder, install Python 3 if needed, and from this folder run:
+
+```sh
+python -m http.server 8000 --bind 127.0.0.1 --directory dist
+```
+
+Open http://127.0.0.1:8000. On Android, an HTTPS deployment supports Chrome's Install app / Add to Home screen when the browser and host permit. No APK is required. The app uses a versioned service worker for local offline caching; it does not poll in the background. Clear site data to remove cached snapshots.
+
+## Features
+- Compact pastel pitch, player history and next fixtures; sortable, resizable statistics.
+- GW19 through GW24 illustrative forecasts, 1–5 gameweek planning, form blending (0/25/55%), exact joint Smart Replace (1–3 outgoing players), editable sale values, budget, captain and vice recommendations.
+- Mini-league standings, historical effective ownership, impact/threat tables, auto Protect/Chase mode, nearest rival or whole league, projected differential swings and captain strategy.
+- Mobile tab scroll preservation, gestures, native Back, reduced motion, installable web app metadata, standalone icons.
+
+## Data, privacy and accuracy
+This public repository includes **fictional demo players, teams, managers, league standings and forecasts** generated deterministically by `generate-demo.py`; no personal snapshot, account IDs, credentials, fetched predictions or third-party logos. Demo numbers are not real football statistics or advice. The owner's hosted version uses a private dated snapshot. Current release does **not** perform live polling, arbitrary team imports, push notifications, or automated transfers. Actual live updates and multi-provider predictions require authorized data feeds. Do not redistribute third-party data or embed authentic credentials. FPL's terms apply.
+
+Strategy uses xP × (own scoring multiplier − mean verified rival scoring multiplier). Opponent ownership is the last completed GW, not a claim about hidden future lineups. Protect favors higher rival EO and Chase lower EO among eligible captain candidates within 1 xP of the raw leader. Watchlist is not a budget-checked transfer plan.
+
+## Build and validation
+The bundled static demo works without build tools. Regenerate using Python (Pillow, NumPy and SciPy):
+```sh
+python generate-demo.py
+python compute_form_plans.py
+node test-demo.js
+```
+Credits: Fantasy Premier League scoring concepts, and the broader FPL forecasting/community ecosystem. The public data here is generated solely for demonstration; the owner-private prototype credits its snapshot sources in Settings. Developed under Gokox with ChatGPT assistance.

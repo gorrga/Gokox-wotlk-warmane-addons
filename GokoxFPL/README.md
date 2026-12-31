@@ -46,3 +46,8 @@ Latest stats uses published FPL Core Insights gameweek and cumulative playerstat
 
 ## PIN lock and private connection (v1.0.3)
 An authorized private app can transfer an AES-GCM encrypted snapshot to this app using an exact-origin, nonce-bound browser postMessage handoff. The PIN is not transferred or stored, the encrypted record stays in the browser, and a new app load requires unlock. A short PIN is local privacy convenience, not server authentication. An encrypted .gokox backup can be imported using the file chooser. No private snapshots, PINs or credentials are committed.
+
+
+## Temporary matchday sync (v1.0.4)
+
+Home and Leagues include Matchday sync. Confirm each manager’s squad once per gameweek after the deadline, then calculate provisional mini-league standings locally from manually supplied unmultiplied player points or the existing twice-daily published player statistics. No FPL game requests or automated authentication. Missing squads or scoring points never produce a complete ranking. Autosubs and captain fallback are calculated only after the gameweek is complete and minutes are available for all 15 players. Personal GitHub mode saves updates in device-local encrypted storage using the existing PIN; demo mode is session-only and never mixes real statistics with fictitious players. Edit my GW19 team updates your private planner without making official transfers. Price and budget estimates use the snapshot and can be corrected in Smart Replace. The live manager feed remains pending provider permission.

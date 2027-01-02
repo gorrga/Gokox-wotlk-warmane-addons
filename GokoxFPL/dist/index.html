@@ -106,7 +106,7 @@ button,input,select{border-radius:10px;color:var(--text)}button,select,input:not
 <script src="latest-feed.js"></script>
 <script src="matchday.js?v=1.0.10"></script>
 <script src="football-live.js?v=1.0.10"></script>
-<script src="matchday-snapshot.js?v=1.0.11"></script>
+<script src="matchday-snapshot.js?v=1.0.12"></script>
 <script>
 let D,P,tab='home',leagueId=0,leagueMode='season',start=19,h=1,min=65,formWeight=[0,25,55].includes(Number(localStorage.getItem('gokox-form-weight')))&&localStorage.getItem('gokox-form-weight')!==null?Number(localStorage.getItem('gokox-form-weight')):25,plannerView='pitch',mobileSquad='mine',myWeek=19,matchGW=18,statsMode='xp',statSearch='',statPos='all',sorts={},selectedTeam=0,activeLeagues=JSON.parse(localStorage.getItem('gokox-fpl-leagues')||'null'),allLeague=false,smartState={19:{out:[],bank:0.8,ft:0,sell:{},pos:'all',showFlagged:false},20:{out:[],bank:3.8,ft:1,sell:{},pos:'all',showFlagged:false}},smartPlans=[],smartSearched=false,proposalIndex=0,captainMode='mine',impactView=null,impactSort={differentials:'impact',threats:'impact'},teamDisplay='both',statScope='all',statDirection='all',statsLimit=35,leagueExtra='captain';
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),fmt=n=>Number(n||0).toFixed(1),num=n=>Number(n||0).toLocaleString(),cash=n=>'£'+fmt(n)+'m',pp=id=>P[id],weeks=()=>Array.from({length:h},(_,i)=>start+i),score=(id,gs=weeks())=>gs.reduce((s,g)=>s+(pp(id)?.weeks[g]?.[0]||0),0),points=(xi,c,gs=weeks())=>xi.reduce((s,i)=>s+score(i,gs),0)+score(c,gs),mins=(id,gs=weeks())=>Math.round(gs.reduce((s,g)=>s+(pp(id)?.weeks[g]?.[1]||0),0)/gs.length),rankColor=n=>n>=75?'green':n>=55?'gold':'red';
